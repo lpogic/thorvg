@@ -675,3 +675,75 @@ bool SfntLoader::metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& ou
     if (next) *next = ch;
     return true;
 }
+
+bool SfntLoader::measure(FontMetrics& fm, const char* utf8,  int method, float xLimit, int indexLimit, float* width, int* index)
+{
+    SfntGlyphMetrics* ltgm = nullptr;
+    Point cursor = {};
+    Point position{};
+    float lastCursorX = 0.0f;
+    bool limitReached = false;
+    size_t idx = 0;
+    auto utf8End = utf8 + strlen(utf8);
+
+    auto scale = fm.fontSize / (reader->metrics.hhea.ascent - reader->metrics.hhea.descent);
+    xLimit = xLimit / scale;
+
+    while (utf8 < utf8End) {
+        auto code = _codepoints(&utf8, utf8End);
+        auto rtgm = request(code);
+        if (!rtgm) continue;
+        position = {0.0f, 0.0f};
+        if (ltgm) reader->positioning(ltgm->idx, rtgm->idx, position);
+
+        cursor.x += (rtgm->advance + position.x) * fm.spacing.x;
+
+        if (xLimit > 0 && xLimit < cursor.x || indexLimit >= 0 && indexLimit <= idx) {
+            limitReached = true;
+            break;
+        }
+
+        lastCursorX = cursor.x;
+        ltgm = rtgm;
+        ++idx;
+    }
+
+    if(!limitReached && indexLimit < 0 && ltgm && ltgm->bbox.w() > 0) {
+        lastCursorX += ltgm->bbox.w() + (ltgm->lsb - ltgm->advance) * fm.spacing.x;
+    }
+
+    switch(method) {
+        case 1: // FLOOR
+            if(limitReached) {
+                if(width) *width = (lastCursorX + position.x / 2) * scale;
+                if(index) *index = idx;
+                break;
+            }
+            if(width) *width = lastCursorX * scale;
+            if(index) *index = idx;
+            break;
+        case 2: // NEAREST
+            if(limitReached) {
+                if(xLimit - lastCursorX > cursor.x - xLimit) {
+                    if(width) *width = cursor.x * scale;
+                    if(index) *index = idx + 1;
+                    break;
+                }
+            }
+            if(width) *width = lastCursorX * scale;
+            if(index) *index = idx;
+            break;
+        case 3: // CEIL
+            if(limitReached) {
+                if(width) *width = cursor.x * scale;
+                if(index) *index = idx + 1;
+                break;
+            }
+            if(width) *width = lastCursorX * scale;
+            if(index) *index = idx;
+            break;
+
+    }
+
+    return true;
+}
