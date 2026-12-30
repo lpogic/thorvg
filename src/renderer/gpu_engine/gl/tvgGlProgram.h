@@ -25,30 +25,88 @@
 
 #include "tvgGlShader.h"
 
-class GlProgram
+enum class GlShaderUniform : uint8_t
 {
-public:
-    GlProgram(const char* vertSrc, const char* fragSrc);
+    Depth,
+    ViewMatrix,
+    SourceTexture,
+    BlurTexture,
+    DestinationTexture,
+    MaskTexture,
+    Texture,
+    Count,
+};
+
+enum class GlShaderUniformBlock : uint8_t
+{
+    Gaussian,
+    Viewport,
+    DropShadow,
+    Params,
+    BlendRegion,
+    GradientInfo,
+    ColorInfo,
+    Count,
+};
+
+struct GlProgram
+{
+    GlProgram(const char* vertSrc, const char* fragSrc, const char* vertPrefix = "");
     ~GlProgram();
 
-    void load();
-    static void unload();
-    int32_t getAttributeLocation(const char* name);
-    int32_t getUniformLocation(const char* name);
-    int32_t getUniformBlockIndex(const char* name);
+    int32_t getUniformLocation(GlShaderUniform uniform);
+    int32_t getUniformBlockIndex(GlShaderUniformBlock block);
     uint32_t getProgramId();
-    void setUniform1Value(int32_t location, int count, const int* values);
-    void setUniform2Value(int32_t location, int count, const int* values);
-    void setUniform3Value(int32_t location, int count, const int* values);
-    void setUniform4Value(int32_t location, int count, const int* values);
-    void setUniform1Value(int32_t location, int count, const float* values);
-    void setUniform2Value(int32_t location, int count, const float* values);
-    void setUniform3Value(int32_t location, int count, const float* values);
-    void setUniform4Value(int32_t location, int count, const float* values);
+    bool setUniformBlockBinding(GlShaderUniformBlock block, uint32_t bindingPoint);
+    void setSampler(GlShaderUniform uniform, int32_t textureUnit);
 
 private:
+    static void unload();
+
     uint32_t mProgramObj;
-    static uint32_t mCurrentProgram;
+    int32_t mUniformLocations[static_cast<uint32_t>(GlShaderUniform::Count)];
+    int32_t mUniformBlockIndices[static_cast<uint32_t>(GlShaderUniformBlock::Count)];
+    uint32_t mUniformBlockBindings[static_cast<uint32_t>(GlShaderUniformBlock::Count)];
+    int32_t mSamplerBindings[static_cast<uint32_t>(GlShaderUniform::Count)];
+};
+
+enum class GlBlendSource : uint8_t
+{
+    Image,
+    Scene,
+    Solid,
+    LinearGradient,
+    RadialGradient,
+    ConicGradient,
+    Count
+};
+
+struct GlPrograms
+{
+    enum Type : uint8_t
+    {
+        Color,
+        LinearGradient,
+        RadialGradient,
+        ConicGradient,
+        Image,
+        Mask,
+        Stencil = Mask + uint32_t(MaskMethod::Darken),
+        Blit,
+        Blend
+    };
+
+    void init();
+    void release();
+    GlProgram* mask(MaskMethod method) const;
+    GlProgram* blend(BlendMethod method, GlBlendSource source);
+    GlProgram* operator[](Type type) const { return mPrograms[type]; }
+
+private:
+    // Normal, Screen, Exclusion and Add use native blending.
+    static constexpr uint32_t BlendShaderCount = uint32_t(BlendMethod::Add) - 3;
+    static constexpr uint32_t ProgramCount = Blend + BlendShaderCount * uint32_t(GlBlendSource::Count);
+    Array<GlProgram*> mPrograms;
 };
 
 #endif /* _TVG_GL_PROGRAM_H_ */

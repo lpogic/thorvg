@@ -23,8 +23,24 @@
 #ifndef _TVG_WG_RENDERER_H_
 #define _TVG_WG_RENDERER_H_
 
-#include "tvgWgRenderTask.h"
+#include "tvgRender.h"
+#include "tvgWgSolidBatch.h"
+#include "tvgWgStencilBatch.h"
 #include "tvgWgTextureMgr.h"
+
+struct WgPaintPool
+{
+    Array<WgPaint*> list;    // full list of created paints
+    Array<WgShape*> shapes;  // reuse list
+    Array<WgImage*> images;  // reuse list
+
+    void recycle(WgShape* shape);
+    void recycle(WgImage* image);
+    void release(WgContext& context);
+
+    WgShape* shape();
+    WgImage* image();
+};
 
 struct WgRenderer : RenderMethod
 {
@@ -47,7 +63,7 @@ struct WgRenderer : RenderMethod
     bool sync() override;
     bool intersectsImage(RenderData data, const RenderRegion& region) override;
     bool intersectsShape(RenderData data, const RenderRegion& region) override;
-    bool target(WGPUDevice device, WGPUInstance instance, void* target, uint32_t w, uint32_t h, ColorSpace cs, int type = 0);
+    Result target(const WgCanvas::Context& ctx, void* target, uint32_t w, uint32_t h, ColorSpace cs, int type = 0);
 
     //composition
     RenderCompositor* target(const RenderRegion& region, ColorSpace cs, CompositionFlag flags) override;
@@ -63,6 +79,8 @@ struct WgRenderer : RenderMethod
     //partial rendering
     void damage(RenderData rd, const RenderRegion& region) override;
     bool partial(bool disable) override;
+    uint32_t dirtyRegions() const override;
+    Result dirtyRegions(Region* regions, uint32_t cnt) const override;
 
     WgRenderer(uint32_t threads, EngineOption op);
     static bool term();
@@ -74,40 +92,35 @@ private:
     void releaseSurfaceTexture();
 
     void clearTargets();
-    bool surfaceConfigure(WGPUSurface surface, WgContext& context, uint32_t width, uint32_t height);
+    void surfaceConfigure(RenderSurface& rsurface, WGPUSurface wsurface, WgContext& context);
 
-    // render tree stacks
+    RenderSurface mSurface;  // main surface
     WgRenderTarget mRenderTargetRoot;
     Array<WgCompose*> mCompositorList;
     Array<WgRenderTarget*> mRenderTargetStack;
     Array<WgSceneTask*> mSceneTaskStack;
     Array<WgRenderTask*> mRenderTaskList;
-
-    // render target pool
+    WgSolidBatch mSolidBatch;
+    WgStencilBatch mStencilBatch;
     WgRenderTargetPool mRenderTargetPool;
-
-    // render data paint pools
-    WgRenderDataShapePool mRenderDataShapePool;
-    WgRenderDataPicturePool mRenderDataPicturePool;
-    WgRenderDataEffectParamsPool mRenderDataEffectParamsPool;
+    WgPaintPool mPaintPool;
+    Array<WgShape*> mPendingShapes;
+    WgRenderEffectPool mEffectPool;
     WgTextureMgr mTextures;
-
-    // rendering context
     WgContext mContext;
     WgCompositor mCompositor;
-
-    // rendering states
-    RenderSurface mTargetSurface;
-    BlendMethod mBlendMethod{};
+    BlendMethod mBlendMethod = BlendMethod::Normal;
 
     // disposable data list
-    Array<RenderData> mDisposeRenderDatas{};
+    Array<RenderData> mDisposedPaints;
     Key mDisposeKey{};
 
     // gpu handles
-    WGPUTexture targetTexture{}; // external handle
+    WGPUTexture targetTexture{};
     WGPUSurfaceTexture surfaceTexture{};
-    WGPUSurface surface{};  // external handle
+    WGPUSurface surface{};
+
+    bool mClearBuffer{};
 };
 
 #endif /* _TVG_WG_RENDERER_H_ */

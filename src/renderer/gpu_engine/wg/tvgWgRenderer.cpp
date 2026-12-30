@@ -20,17 +20,125 @@
  * SOFTWARE.
  */
 
-#include "tvgTaskScheduler.h"
+#include <cassert>
 #include "tvgWgRenderer.h"
 
+/************************************************************************/
+/* WgPaintPool                                                          */
+/************************************************************************/
+
+WgShape* WgPaintPool::shape()
+{
+    if (!shapes.empty()) return shapes.pick();
+
+    auto paint = new WgShape();
+    list.push(paint);
+    return paint;
+}
+
+WgImage* WgPaintPool::image()
+{
+    if (!images.empty()) return images.pick();
+
+    auto paint = new WgImage();
+    list.push(paint);
+    return paint;
+}
+
+void WgPaintPool::recycle(WgShape* shape)
+{
+    shapes.push(shape);
+}
+
+void WgPaintPool::recycle(WgImage* image)
+{
+    images.push(image);
+}
+
+void WgPaintPool::release(WgContext& context)
+{
+    for (auto& p : list) {
+        p->release(context);
+        delete (p);
+    }
+    shapes.clear();
+    images.clear();
+    list.clear();
+}
 
 /************************************************************************/
-/* Internal Class Implementation                                        */
+/* WgIntersector Implementation                                         */
+/************************************************************************/
+
+struct WgIntersector
+{
+    bool intersect(const Array<WgPaint*>& clips, const Point& pt)
+    {
+        for (auto& c : clips) {
+            auto clip = static_cast<const WgShape*>(c);
+            const auto& mesh = clip->shape.mesh;
+            if (!clip->shape.bbox.inside(pt) || !gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, clip->fillRule)) return false;
+        }
+        return true;
+    }
+
+    bool intersect(const WgShape* shape, const RenderRegion& region)
+    {
+        auto validFill = shape->shape.setting.valid && !shape->shape.mesh.ibuffer.empty();
+        auto validStroke = shape->stroke.setting.valid && !shape->stroke.mesh.ibuffer.empty();
+        if (!validFill && !validStroke) return false;
+
+        Matrix itransform;
+        if (validStroke && !inverse(&shape->transform, &itransform)) validStroke = false;
+        auto sizeX = region.sw();
+        auto sizeY = region.sh();
+
+        for (int32_t y = 0; y < sizeY; y++) {
+            auto py = (y % 2 == 0) ? y : sizeY - y - sizeY % 2;
+            for (int32_t x = 0; x < sizeX; x++) {
+                Point pt{(float)x + region.xMin, (float)py + region.yMin};
+                const auto& mesh = shape->shape.mesh;
+                auto hit = validFill ? shape->shape.bbox.inside(pt) && gpuPointInFillMesh(pt, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count, shape->fillRule) : false;
+                if (!hit && validStroke) {
+                    auto p = pt * itransform;
+                    const auto& mesh = shape->stroke.mesh;
+                    hit = shape->stroke.bbox.inside(p) && gpuPointInAnyMesh(p, mesh.vbuffer.data, mesh.ibuffer.data, mesh.ibuffer.count);
+                }
+                if (hit && intersect(shape->clips, pt)) return true;
+            }
+        }
+        return false;
+    }
+
+    bool intersect(const WgImage* image, const RenderRegion& region)
+    {
+        if (image->mesh.ibuffer.count < 6) return false;
+
+        const auto& mesh = image->mesh;
+        Point triangle[6];
+        for (uint32_t i = 0; i < 6; ++i) {
+            triangle[i] = mesh.vbuffer[mesh.ibuffer[i]];
+        }
+
+        auto sizeX = region.sw();
+        auto sizeY = region.sh();
+        for (int32_t y = 0; y < sizeY; y++) {
+            auto py = (y % 2 == 0) ? y : sizeY - y - sizeY % 2;
+            for (int32_t x = 0; x < sizeX; x++) {
+                Point pt{(float)x + region.xMin, (float)py + region.yMin};
+                if (gpuPointInQuad(pt, triangle) && intersect(image->clips, pt)) return true;
+            }
+        }
+        return false;
+    }
+};
+
+/************************************************************************/
+/* WgRenderer Implementation                                            */
 /************************************************************************/
 
 static int32_t _rendererCnt = -1;
-static mutex _rendererMtx;
-
+static StrictKey _rendererMtx;
 
 void WgRenderer::release()
 {
@@ -40,9 +148,8 @@ void WgRenderer::release()
     mTextures.clear(mContext);
 
     // clear render data paint pools
-    mRenderDataShapePool.release(mContext);
-    mRenderDataPicturePool.release(mContext);
-    mRenderDataEffectParamsPool.release(mContext);
+    mPaintPool.release(mContext);
+    mEffectPool.release(mContext);
 
     // clear render  pool
     mRenderTargetPool.release(mContext);
@@ -60,22 +167,21 @@ void WgRenderer::release()
     clearTargets();
 }
 
-
 void WgRenderer::disposeObjects()
 {
-    ARRAY_FOREACH(p, mDisposeRenderDatas) {
-        auto renderData = (WgRenderDataPaint*)(*p);
-        if (renderData->type() == Type::Shape) {
-            mRenderDataShapePool.free(mContext, (WgRenderDataShape*)renderData);
+    for (auto& p : mDisposedPaints) {
+        auto paint = (WgPaint*)(p);
+        paint->clips.clear();
+        if (paint->type() == Type::Shape) {
+            static_cast<WgShape*>(paint)->reset();
+            mPaintPool.recycle(static_cast<WgShape*>(paint));
         } else {
-            auto* renderDataPicture = (WgRenderDataPicture*)renderData;
-            renderDataPicture->releaseTexture(mTextures, mContext);
-            mRenderDataPicturePool.free(mContext, renderDataPicture);
+            static_cast<WgImage*>(paint)->release(mTextures, mContext);
+            mPaintPool.recycle(static_cast<WgImage*>(paint));
         }
     }
-    mDisposeRenderDatas.clear();
+    mDisposedPaints.clear();
 }
-
 
 void WgRenderer::releaseSurfaceTexture()
 {
@@ -92,121 +198,136 @@ void WgRenderer::clearTargets()
     if (surface) wgpuSurfaceUnconfigure(surface);
     targetTexture = nullptr;
     surface = nullptr;
-    mTargetSurface.stride = 0;
-    mTargetSurface.w = 0;
-    mTargetSurface.h = 0;
-
+    mSurface.stride = 0;
+    mSurface.w = 0;
+    mSurface.h = 0;
 }
 
-
-bool WgRenderer::surfaceConfigure(WGPUSurface surface, WgContext& context, uint32_t width, uint32_t height)
+void WgRenderer::surfaceConfigure(RenderSurface& rsurface, WGPUSurface wsurface, WgContext& context)
 {
-    this->surface = surface;
-    if (width == 0 || height == 0 || !surface) return false;
+    // Retire the previous frame before native reconfiguration resets its presentation state.
+    releaseSurfaceTexture();
+
+    this->surface = wsurface;
 
     // setup surface configuration
-    WGPUSurfaceConfiguration surfaceConfiguration {
+    WGPUSurfaceConfiguration surfaceConfig{
         .device = context.device,
         .format = context.format,
         .usage = WGPUTextureUsage_RenderAttachment,
-        .width = width,
-        .height = height,
-    #ifdef __EMSCRIPTEN__
-        .alphaMode = WGPUCompositeAlphaMode_Premultiplied,
+        .width = rsurface.w,
+        .height = rsurface.h,
+#ifdef __EMSCRIPTEN__
+        // for v1.0 backward compat. this can be removed with old target() api.
+        .alphaMode = rsurface.opaque ? WGPUCompositeAlphaMode_Opaque : WGPUCompositeAlphaMode_Premultiplied,
+#else
+        .alphaMode = rsurface.opaque ? WGPUCompositeAlphaMode_Opaque : WGPUCompositeAlphaMode_Auto,
+#endif
+#ifdef __EMSCRIPTEN__
         .presentMode = WGPUPresentMode_Fifo
-    #elif __linux__
-    #else
+#elif defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) || (defined(_WIN32) && !defined(__CYGWIN__))
+        // Use Immediate only where it is known to be supported on desktop surfaces.
         .presentMode = WGPUPresentMode_Immediate
-    #endif
+#else
+        // Use the WebGPU default present mode (Fifo).
+        .presentMode = WGPUPresentMode_Undefined
+#endif
     };
-    wgpuSurfaceConfigure(surface, &surfaceConfiguration);
-    return true;
+
+    // safe-guard for the system compatibility
+    if (context.adapter) {
+        auto premultiplied = (rsurface.cs != ColorSpace::ABGR8888S);
+        auto alphaMode = rsurface.opaque ? WGPUCompositeAlphaMode_Opaque : (premultiplied ? WGPUCompositeAlphaMode_Premultiplied : WGPUCompositeAlphaMode_Unpremultiplied);
+        WGPUSurfaceCapabilities capabilities;
+        if (wgpuSurfaceGetCapabilities(wsurface, context.adapter, &capabilities) == WGPUStatus_Success) {
+            for (size_t i = 0; i < capabilities.alphaModeCount; ++i) {
+                if (capabilities.alphaModes[i] == alphaMode) {
+                    surfaceConfig.alphaMode = alphaMode;
+                    rsurface.premultiplied = premultiplied;
+                    break;
+                }
+            }
+            wgpuSurfaceCapabilitiesFreeMembers(capabilities);
+        }
+    }
+
+    wgpuSurfaceConfigure(wsurface, &surfaceConfig);
 }
-
-
-/************************************************************************/
-/* External Class Implementation                                        */
-/************************************************************************/
 
 RenderData WgRenderer::prepare(const RenderShape& rshape, RenderData data, const Matrix& transform, const Array<RenderData>& clips, uint8_t opacity, RenderUpdateFlag flags, bool clipper)
 {
-    auto renderDataShape = data ? (WgRenderDataShape*)data : mRenderDataShapePool.allocate(mContext);
-
-    // update geometry
-    if (!data || (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path | RenderUpdateFlag::Stroke))) {
-        renderDataShape->updateMeshes(rshape, flags, transform);
-    }
-
-    // update transform
-    if ((!data) || (flags & RenderUpdateFlag::Transform)) {
-        renderDataShape->transform = transform;
-        renderDataShape->updateAABB();
+    auto shape = static_cast<WgShape*>(data);
+    if (shape) {
+        shape->done();
+    } else {
+        shape = mPaintPool.shape();
+        shape->rshape = &rshape;
+        flags = RenderUpdateFlag::All;
     }
 
     // update paint settings
-    if ((!data) || (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Blend | RenderUpdateFlag::Color))) {
-        renderDataShape->renderSettingsShape.update(mContext, mTargetSurface.cs, opacity);
-        renderDataShape->renderSettingsStroke.update(mContext, mTargetSurface.cs, opacity);
-        renderDataShape->fillRule = rshape.rule;
-    }
+    shape->update(transform, vport, mSurface.cs, opacity);
 
-    // setup fill settings
-    renderDataShape->viewport = vport;
-    renderDataShape->updateVisibility(rshape, opacity);
-    // update shape render settings
-    if (!renderDataShape->renderSettingsShape.skip) {
-        if (rshape.fill && (!data || (flags & (RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform)))) {
-            bool updateColorRamp = !data || ((flags & RenderUpdateFlag::Gradient) != RenderUpdateFlag::None);
-            renderDataShape->renderSettingsShape.update(mContext, rshape.fill, &transform, updateColorRamp);
-        } else if (!data || (flags & RenderUpdateFlag::Color)) {
-            renderDataShape->renderSettingsShape.update(mContext, rshape.color);
+    // shape
+    if (shape->shape.setting.valid) {
+        if (rshape.fill && (flags & (RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform))) {
+            shape->shape.setting.update(mContext, rshape.fill, &transform, (flags & RenderUpdateFlag::Gradient));
+        } else if (flags & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient)) {
+            shape->shape.solid.color = rshape.color;
+            shape->shape.setting.fillType = WgRenderSettingsType::Solid;
         }
     }
-    // update strokes render settings
-    if (rshape.stroke && !renderDataShape->renderSettingsStroke.skip) {
-        if (rshape.stroke->fill && (!data || (flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)))) {
-            bool updateColorRamp = !data || ((flags & RenderUpdateFlag::GradientStroke) != RenderUpdateFlag::None);
-            renderDataShape->renderSettingsStroke.update(mContext, rshape.stroke->fill, nullptr, updateColorRamp);
-        } else if (!data || (flags & RenderUpdateFlag::Stroke)) {
-            renderDataShape->renderSettingsStroke.update(mContext, rshape.stroke->color);
+    // stroke
+    if (shape->stroke.setting.valid) {
+        if (rshape.strk->fill && flags & (RenderUpdateFlag::GradientStroke | RenderUpdateFlag::Transform)) {
+            shape->stroke.setting.update(mContext, rshape.strk->fill, nullptr, (flags & RenderUpdateFlag::GradientStroke));
+        } else if (flags & (RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke)) {
+            shape->stroke.solid.color = rshape.strk->color;
+            shape->stroke.setting.fillType = WgRenderSettingsType::Solid;
         }
     }
 
-    if (flags & RenderUpdateFlag::Clip) renderDataShape->updateClips(clips);
+    shape->assign(clips);
 
-    return renderDataShape;
+    if (flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Stroke)) {
+        shape->geometryFlags = flags;
+        if (gpuSmallShape(rshape)) shape->run(0);
+        else {
+            mPendingShapes.push(shape);
+            TaskScheduler::request(shape);
+        }
+    } else {
+        shape->updateOpacity();
+    }
+
+    return shape;
 }
 
 RenderData WgRenderer::prepare(RenderSurface* surface, RenderData data, const Matrix& transform, const Array<RenderData>& clips, uint8_t opacity, FilterMethod filter, RenderUpdateFlag flags)
 {
-    auto renderDataPicture = data ? (WgRenderDataPicture*)data : mRenderDataPicturePool.allocate(mContext);
-    auto cacheStale = renderDataPicture->imageTexture && (renderDataPicture->imageStamp != mTextures.stamp);
-    auto updateGeometry = !data || (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Path | RenderUpdateFlag::Image));
-    auto refreshTexture = ((flags & (RenderUpdateFlag::Path | RenderUpdateFlag::Image)) != RenderUpdateFlag::None);
-    auto sourceChanged = (renderDataPicture->imageSource != surface);
-    auto filterChanged = (renderDataPicture->imageFilter != filter);
-    auto needsImage = !renderDataPicture->imageTexture || sourceChanged || filterChanged || refreshTexture || cacheStale;
+    auto image = data ? (WgImage*)data : mPaintPool.image();
+    if (!data) flags = RenderUpdateFlag::All;
 
     // update paint settings
-    renderDataPicture->viewport = vport;
-    renderDataPicture->transform = transform;
-    if (!data || (flags & (RenderUpdateFlag::Blend | RenderUpdateFlag::Color))) {
-        renderDataPicture->renderSettings.update(mContext, surface->cs, opacity);
+    image->viewport = vport;
+    image->transform = transform;
+    image->setting.update(surface->cs, opacity);
+
+    if (flags & (RenderUpdateFlag::Transform | RenderUpdateFlag::Image)) image->update(surface, transform);
+
+    // reload texture
+    auto cacheStale = !image->texture || (image->stamp != mTextures.stamp);
+    auto refreshTex = (flags & RenderUpdateFlag::Image);
+    auto update = cacheStale || refreshTex || (image->surface != surface) || (image->filter != filter);
+    if (update) {
+        image->release(mTextures, mContext);
+        auto* entry = mTextures.retain(mContext, surface, filter, refreshTex);
+        image->setup(entry->texture, entry->bindGroup, surface, filter, mTextures.stamp);
     }
 
-    // update image data
-    if (updateGeometry) {
-        renderDataPicture->updateSurface(surface, transform);
-    }
-    if (needsImage) {
-        renderDataPicture->releaseTexture(mTextures, mContext);
-        auto* entry = mTextures.retain(mContext, surface, filter, refreshTexture);
-        renderDataPicture->setImage(entry->texture, entry->bindGroup, surface, filter, mTextures.stamp);
-    }
+    if (flags & RenderUpdateFlag::Clip) image->assign(clips);
 
-    if (flags & RenderUpdateFlag::Clip) renderDataPicture->updateClips(clips);
-
-    return renderDataPicture;
+    return image;
 }
 
 
@@ -214,6 +335,8 @@ bool WgRenderer::preRender()
 {
     if (mContext.invalid()) return false;
 
+    mSolidBatch = {};
+    mStencilBatch = {};
     mCompositor.reset(mContext);
 
     assert(mRenderTargetStack.count == 0);
@@ -221,7 +344,7 @@ bool WgRenderer::preRender()
 
     // create root compose settings
     WgCompose* compose = new WgCompose();
-    compose->aabb = { { 0, 0 }, { (int32_t)mTargetSurface.w, (int32_t)mTargetSurface.h } };
+    compose->aabb = {0, 0, (int32_t)mSurface.w, (int32_t)mSurface.h};
     compose->blend = BlendMethod::Normal;
     compose->method = MaskMethod::None;
     compose->opacity = 255;
@@ -237,48 +360,51 @@ bool WgRenderer::preRender()
 
 bool WgRenderer::renderShape(RenderData data)
 {
-    WgPaintTask* paintTask = new WgPaintTask((WgRenderDataPaint*)data, mBlendMethod);
+    auto rdata = (WgShape*)data;
     WgSceneTask* sceneTask = mSceneTaskStack.last();
+
+    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
+    if (mStencilBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
+
+    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
     sceneTask->children.push(paintTask);
     mRenderTaskList.push(paintTask);
-    mCompositor.requestShape((WgRenderDataShape*)data);
     return true;
 }
 
 
 bool WgRenderer::renderImage(RenderData data)
 {
-    WgPaintTask* paintTask = new WgPaintTask((WgRenderDataPaint*)data, mBlendMethod);
+    auto rdata = (WgImage*)data;
     WgSceneTask* sceneTask = mSceneTaskStack.last();
+    if (mSolidBatch.draw(sceneTask, rdata, mBlendMethod, mRenderTaskList)) return true;
+
+    WgPaintTask* paintTask = new WgPaintTask(rdata, mBlendMethod);
     sceneTask->children.push(paintTask);
     mRenderTaskList.push(paintTask);
-    mCompositor.requestImage((WgRenderDataPicture*)data);
     return true;
 }
 
 
 bool WgRenderer::postRender()
 {
+    WgSceneTask* sceneTaskRoot = mSceneTaskStack.last();
+    sceneTaskRoot->stage(mCompositor);
+
     // flush stage data to gpu
     mCompositor.flush(mContext);
 
-    // create command encoder for drawing
-    WGPUCommandEncoder commandEncoder = mContext.createCommandEncoder();
-
-    // run rendering (all the fun is here)
-    WgSceneTask* sceneTaskRoot = mSceneTaskStack.last();
-    sceneTaskRoot->run(mContext, mCompositor, commandEncoder);
-
-    // execute and release command encoder
-    mContext.submitCommandEncoder(commandEncoder);
-    mContext.releaseCommandEncoder(commandEncoder);
+    mCompositor.beginCommands(mContext);
+    sceneTaskRoot->clearBuffer = mClearBuffer;
+    sceneTaskRoot->run(mContext, mCompositor);
+    mCompositor.submitCommands(mContext);
 
     // clear the render tasks tree
     mSceneTaskStack.pop();
     mRenderTargetStack.pop();
-    ARRAY_FOREACH(p, mRenderTaskList) { delete (*p); };
+    for (auto& p : mRenderTaskList) delete (p);
     mRenderTaskList.clear();
-    ARRAY_FOREACH(p, mCompositorList) { delete (*p); };
+    for (auto& p : mCompositorList) delete (p);
     mCompositorList.clear();
     return true;
 }
@@ -287,33 +413,28 @@ bool WgRenderer::postRender()
 void WgRenderer::dispose(RenderData data) {
     if (!mContext.queue) return;
     ScopedLock lock(mDisposeKey);
-    mDisposeRenderDatas.push(data);
+    mDisposedPaints.push(data);
 }
 
 
 bool WgRenderer::bounds(RenderData data, Point* pt4, const Matrix& m)
 {
     if (data) {
-        auto renderDataPaint = (WgRenderDataPaint*)data;
-        if (renderDataPaint->type() == Type::Shape) {
-            auto renderData = (WgRenderDataShape*)data;
-            if (!renderData->renderSettingsStroke.skip) {
-                tvg::BBox bbox;
-                bbox.init();
-                auto& vertexes = renderData->meshStrokes.vbuffer;
-
-                for (uint32_t i = 0; i < vertexes.count; i++) {
-                    Point vert = vertexes[i] * m;
-                    bbox.min = min(bbox.min, vert);
-                    bbox.max = max(bbox.max, vert);
-                }
-
-                pt4[0] = bbox.min;
-                pt4[1] = {bbox.max.x, bbox.min.y};
-                pt4[2] = bbox.max;
-                pt4[3] = {bbox.min.x, bbox.max.y};
-                return true;
+        auto shape = static_cast<WgShape*>(data);
+        if (shape->stroke.setting.valid) {
+            tvg::BBox bbox;
+            bbox.init();
+            auto& vertexes = shape->stroke.mesh.vbuffer;
+            for (uint32_t i = 0; i < vertexes.count; i++) {
+                auto pt = vertexes[i] * m;
+                bbox.min = min(bbox.min, pt);
+                bbox.max = max(bbox.max, pt);
             }
+            pt4[0] = bbox.min;
+            pt4[1] = {bbox.max.x, bbox.min.y};
+            pt4[2] = bbox.max;
+            pt4[3] = {bbox.min.x, bbox.max.y};
+            return true;
         }
     }
     return false;
@@ -321,34 +442,25 @@ bool WgRenderer::bounds(RenderData data, Point* pt4, const Matrix& m)
 
 RenderRegion WgRenderer::region(RenderData data)
 {
-    if (!data) return {};
-    auto renderData = (WgRenderDataPaint*)data;
-    if (renderData->type() == Type::Shape) {
-        auto& v1 = renderData->aabb.min;
-        auto& v2 = renderData->aabb.max;
-        return {{int32_t(nearbyint(v1.x)), int32_t(nearbyint(v1.y))}, {int32_t(nearbyint(v2.x)), int32_t(nearbyint(v2.y))}};
-    }
-    return {{0, 0}, {(int32_t)mTargetSurface.w, (int32_t)mTargetSurface.h}};
+    return data ? static_cast<WgPaint*>(data)->region() : RenderRegion{};
 }
-
 
 bool WgRenderer::blend(BlendMethod method)
 {
     mBlendMethod = (method == BlendMethod::Composition ? BlendMethod::Normal : method);
-
     return true;
 }
 
 
 ColorSpace WgRenderer::colorSpace()
 {
-    return mTargetSurface.cs;
+    return mSurface.cs;
 }
 
 
 const RenderSurface* WgRenderer::mainSurface()
 {
-    return &mTargetSurface;
+    return &mSurface;
 }
 
 
@@ -356,7 +468,7 @@ bool WgRenderer::clear()
 {
     if (mContext.invalid()) return false;
 
-    //TODO: clear the current target buffer only if clear() is called
+    mClearBuffer = true;
     return true;
 }
 
@@ -368,72 +480,79 @@ bool WgRenderer::sync()
     disposeObjects();
 
     // if texture buffer used
-    WGPUTexture dstTexture = targetTexture;
+    auto dstTexture = targetTexture;
     if (surface) {
         releaseSurfaceTexture();
         wgpuSurfaceGetCurrentTexture(surface, &surfaceTexture);
         dstTexture = surfaceTexture.texture;
     }
 
-    if (!dstTexture) return false;
+    if (!dstTexture) {
+        TVGERR("WG_ENGINE", "Failed to acquire destination texture.");
+        return false;
+    }
 
     // insure that surface and offscreen target have the same size
-    if ((wgpuTextureGetWidth(dstTexture) == mRenderTargetRoot.width) && 
-        (wgpuTextureGetHeight(dstTexture) == mRenderTargetRoot.height)) {
-        WGPUTextureView dstTextureView = mContext.createTextureView(dstTexture);
-        WGPUCommandEncoder commandEncoder = mContext.createCommandEncoder();
+    if ((wgpuTextureGetWidth(dstTexture) == mRenderTargetRoot.width) && (wgpuTextureGetHeight(dstTexture) == mRenderTargetRoot.height)) {
+        auto dstTextureView = mContext.createTextureView(dstTexture);
+        auto commandEncoder = mContext.createCommandEncoder();
         // show root offscreen buffer
-        mCompositor.blit(mContext, commandEncoder, &mRenderTargetRoot, dstTextureView);
+        mCompositor.blit(mContext, commandEncoder, &mRenderTargetRoot, dstTextureView, mSurface.premultiplied, mClearBuffer);
         mContext.submitCommandEncoder(commandEncoder);
         mContext.releaseCommandEncoder(commandEncoder);
         mContext.releaseTextureView(dstTextureView);
     }
 
+    mClearBuffer = false;
+
     return true;
 }
 
-
-bool WgRenderer::target(WGPUDevice device, WGPUInstance instance, void* target, uint32_t w, uint32_t h, ColorSpace cs, int type)
+Result WgRenderer::target(const WgCanvas::Context& ctx, void* target, uint32_t w, uint32_t h, ColorSpace cs, int type)
 {
-    if (!instance || !device || !target) {
+    auto opaque = (cs == ColorSpace::XBGR8888);
+    if (cs != ColorSpace::ABGR8888 && cs != ColorSpace::ABGR8888S && !opaque) return Result::NonSupport;
+    if (opaque && type != 0) return Result::InvalidArguments;
+
+    if (!ctx.instance || !ctx.device || !target) {
         release();
-        return true;
+        return Result::Success;
     }
 
-    if (w == 0 || h == 0) return false;
+    if (w == 0 || h == 0) return Result::InvalidArguments;
 
-    // device or instance was changed, need to recreate all instances
-    if ((mContext.device != device) || (mContext.instance != instance)) {
+    if (opaque) cs = ColorSpace::ABGR8888;  // Opaque surface composition uses the internal ABGR format.
+
+    // context has been changed, need to recreate all instances
+    if ((mContext.device != ctx.device) || (mContext.instance != ctx.instance) || mContext.adapter != ctx.adapter) {
         release();
-        mContext.initialize(instance, device);
-        mRenderTargetPool.initialize(mContext, w, h);
+        mContext.initialize(ctx);
+        mRenderTargetPool.initialize(w, h);
         mRenderTargetRoot.initialize(mContext, w, h);
         mCompositor.initialize(mContext, w, h);
-
     // update render targets dimensions
-    } else if ((mTargetSurface.w != w) || (mTargetSurface.h != h) || (type == 0 ? (surface != (WGPUSurface)target) : (targetTexture != (WGPUTexture)target))) {
+    } else if ((mSurface.w != w) || (mSurface.h != h) || (type == 0 ? (surface != (WGPUSurface)target) : (targetTexture != (WGPUTexture)target))) {
         mRenderTargetPool.release(mContext);
         mRenderTargetRoot.release(mContext);
         clearTargets();
-        mRenderTargetPool.initialize(mContext, w, h);
+        mRenderTargetPool.initialize(w, h);
         mRenderTargetRoot.initialize(mContext, w, h);
         mCompositor.resize(mContext, w, h);
     }
 
+    mSurface.stride = w;
+    mSurface.w = w;
+    mSurface.h = h;
+    // Keep alpha for internal composition; opaque mode only affects surface presentation.
+    mSurface.cs = cs;
+    mSurface.premultiplied = true;  // TODO: by default for v1 backward compat. properly addressed later v2 by aligning with actual alpha mode.
+    mSurface.opaque = opaque;
+
     // configure surface (must be called after context creation)
-    if (type == 0) {
-        surface = (WGPUSurface)target;
-        surfaceConfigure(surface, mContext, w, h);
-    } else {
-        targetTexture = (WGPUTexture)target;
-    }
+    if (type == 0) surfaceConfigure(mSurface, (WGPUSurface)target, mContext);
+    else targetTexture = (WGPUTexture)target;
 
-    mTargetSurface.stride = w;
-    mTargetSurface.w = w;
-    mTargetSurface.h = h;
-    mTargetSurface.cs = cs;
-
-    return true;
+    return Result::Success;
 }
 
 WgRenderer::~WgRenderer()
@@ -450,7 +569,7 @@ RenderCompositor* WgRenderer::target(const RenderRegion& region, TVG_UNUSED Colo
 {
     // create and setup compose data
     WgCompose* compose = new WgCompose();
-    compose->aabb = region;
+    compose->aabb = RenderRegion::intersect(region, {0, 0, int32_t(mSurface.w), int32_t(mSurface.h)});
     compose->flags = flags;
     mCompositorList.push(compose);
     return compose;
@@ -463,7 +582,7 @@ bool WgRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_
     // current composition
     WgCompose* compose = (WgCompose*)cmp;
     // allocate new render target and push to the render tree stack
-    WgRenderTarget* newRenderTarget = mRenderTargetPool.allocate(mContext);
+    WgRenderTarget* newRenderTarget = mRenderTargetPool.allocate(mContext, compose->aabb);
     mRenderTargetStack.push(newRenderTarget);
     // current and new scenes
     WgSceneTask* curSceneTask = mSceneTaskStack.last();
@@ -474,13 +593,13 @@ bool WgRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_
         newSceneTask->compose->method = curSceneTask->compose->method;
         newSceneTask->compose->opacity = 255;
         newSceneTask->compose->blend = BlendMethod::Normal;
-        newSceneTask->renderTargetMsk = curSceneTask->renderTargetMsk;
-        newSceneTask->renderTargetDst = curSceneTask->renderTarget;
+        newSceneTask->maskScene = curSceneTask->maskScene;
+        newSceneTask->dstScene = curSceneTask;
         // cur scene task must be blended but not masked
         curSceneTask->compose->method = MaskMethod::None;
         curSceneTask->compose->opacity = opacity;
         curSceneTask->compose->blend = mBlendMethod;
-        curSceneTask->renderTargetMsk = nullptr;
+        curSceneTask->maskScene = nullptr;
     } else // setup masking scenes configuration
     if (method != MaskMethod::None) {
         // new scene task must be masked
@@ -488,18 +607,18 @@ bool WgRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_
         newSceneTask->compose->method = method;
         newSceneTask->compose->opacity = opacity;
         newSceneTask->compose->blend = BlendMethod::Normal;
-        newSceneTask->renderTargetMsk = curSceneTask->renderTarget;
-        newSceneTask->renderTargetDst = curSceneTask->renderTargetDst;
+        newSceneTask->maskScene = curSceneTask;
+        newSceneTask->dstScene = curSceneTask->dstScene;
         // cur scene task must not be blended
-        curSceneTask->renderTargetDst = nullptr;
+        curSceneTask->dstScene = nullptr;
     } else // setup blending scenes configuration
     if (method == MaskMethod::None) {
         // new scene task must be blended
         newSceneTask->compose->method = MaskMethod::None;
         newSceneTask->compose->opacity = opacity;
         newSceneTask->compose->blend = mBlendMethod;
-        newSceneTask->renderTargetMsk = nullptr;
-        newSceneTask->renderTargetDst = curSceneTask->renderTarget;
+        newSceneTask->maskScene = nullptr;
+        newSceneTask->dstScene = curSceneTask;
     }
     curSceneTask->children.push(newSceneTask);
     mRenderTaskList.push(newSceneTask);
@@ -513,13 +632,13 @@ bool WgRenderer::beginComposite(RenderCompositor* cmp, MaskMethod method, uint8_
 bool WgRenderer::endComposite(RenderCompositor* cmp)
 {
     // pop targets and scenes from render tree
-    mRenderTargetPool.free(mContext, mRenderTargetStack.last());
+    mRenderTargetPool.pool.push(mRenderTargetStack.last());
     mSceneTaskStack.pop();
     mRenderTargetStack.pop();
     // in a case of masked target we must pop mask targets and scenes also
     WgCompose* compose = (WgCompose*)cmp;
     if (compose->masked) {
-        mRenderTargetPool.free(mContext, mRenderTargetStack.last());
+        mRenderTargetPool.pool.push(mRenderTargetStack.last());
         mSceneTaskStack.pop();
         mRenderTargetStack.pop();
     }
@@ -529,19 +648,21 @@ bool WgRenderer::endComposite(RenderCompositor* cmp)
 
 void WgRenderer::prepare(RenderEffect* effect, const Matrix& transform)
 {
-    if (!effect->rd) effect->rd = mRenderDataEffectParamsPool.allocate(mContext);
-    auto renderData = (WgRenderDataEffectParams*)effect->rd;
+    if (!effect->rd) effect->rd = mEffectPool.allocate(mContext);
+    auto rdata = (WgRenderEffect*)effect->rd;
 
     if (effect->type == SceneEffect::GaussianBlur) {
-        renderData->update(mContext, (RenderEffectGaussianBlur*)effect, transform);
+        rdata->update(mContext, (RenderEffectGaussianBlur*)effect, transform);
     } else if (effect->type == SceneEffect::DropShadow) {
-        renderData->update(mContext, (RenderEffectDropShadow*)effect, transform);
+        rdata->update(mContext, (RenderEffectDropShadow*)effect, transform);
     } else if (effect->type == SceneEffect::Fill) {
-        renderData->update(mContext, (RenderEffectFill*)effect);
+        rdata->update(mContext, (RenderEffectFill*)effect);
     } else if (effect->type == SceneEffect::Tint) {
-        renderData->update(mContext, (RenderEffectTint*)effect);
+        rdata->update(mContext, (RenderEffectTint*)effect);
     } else if (effect->type == SceneEffect::Tritone) {
-        renderData->update(mContext, (RenderEffectTritone*)effect);
+        rdata->update(mContext, (RenderEffectTritone*)effect);
+    } else if (effect->type == SceneEffect::MotionBlur) {
+        rdata->update(mContext, (RenderEffectMotionBlur*)effect, transform);
     } else {
         TVGERR("WG_ENGINE", "Missing effect type? = %d", (int) effect->type);
         return;
@@ -551,25 +672,30 @@ void WgRenderer::prepare(RenderEffect* effect, const Matrix& transform)
 
 bool WgRenderer::region(RenderEffect* effect)
 {
+    auto rdata = (WgRenderEffect*)effect->rd;
+
     if (effect->type == SceneEffect::GaussianBlur) {
         auto gaussian = (RenderEffectGaussianBlur*)effect;
-        auto renderData = (WgRenderDataEffectParams*)gaussian->rd;
         if (gaussian->direction != 2) {
-            gaussian->extend.min.x = -renderData->extend;
-            gaussian->extend.max.x = +renderData->extend;
+            gaussian->extend.xMin = -rdata->extend;
+            gaussian->extend.xMax = +rdata->extend;
         }
         if (gaussian->direction != 1) {
-            gaussian->extend.min.y = -renderData->extend;
-            gaussian->extend.max.y = +renderData->extend;
+            gaussian->extend.yMin = -rdata->extend;
+            gaussian->extend.yMax = +rdata->extend;
         }
         return true;
     } else if (effect->type == SceneEffect::DropShadow) {
         auto dropShadow = (RenderEffectDropShadow*)effect;
-        auto renderData = (WgRenderDataEffectParams*)dropShadow->rd;
-        dropShadow->extend.min.x = -std::ceil(renderData->extend + std::abs(renderData->offset.x));
-        dropShadow->extend.min.y = -std::ceil(renderData->extend + std::abs(renderData->offset.y));
-        dropShadow->extend.max.x = +std::floor(renderData->extend + std::abs(renderData->offset.x));
-        dropShadow->extend.max.y = +std::floor(renderData->extend + std::abs(renderData->offset.y));
+        dropShadow->extend.xMin = -std::ceil(rdata->extend + std::abs(rdata->offset.x));
+        dropShadow->extend.yMin = -std::ceil(rdata->extend + std::abs(rdata->offset.y));
+        dropShadow->extend.xMax = +std::floor(rdata->extend + std::abs(rdata->offset.x));
+        dropShadow->extend.yMax = +std::floor(rdata->extend + std::abs(rdata->offset.y));
+        return true;
+    } else if (effect->type == SceneEffect::MotionBlur) {
+        auto x = int32_t(ceilf(fabsf(rdata->offset.x) * 0.5f));
+        auto y = int32_t(ceilf(fabsf(rdata->offset.y) * 0.5f));
+        effect->extend = {-x, -y, x, y};
         return true;
     }
     return false;
@@ -578,15 +704,16 @@ bool WgRenderer::region(RenderEffect* effect)
 
 bool WgRenderer::render(RenderCompositor* cmp, const RenderEffect* effect, TVG_UNUSED bool direct)
 {
-    mSceneTaskStack.last()->effect = effect;
+    auto sceneTask = mSceneTaskStack.last();
+    sceneTask->effects.push(effect);
     return true;
 }
 
 
 void WgRenderer::dispose(RenderEffect* effect)
 {
-    auto renderData = (WgRenderDataEffectParams*)effect->rd;
-    mRenderDataEffectParamsPool.free(mContext, renderData);
+    if (!effect->rd) return;
+    mEffectPool.free(mContext, (WgRenderEffect*)effect->rd);
     effect->rd = nullptr;
 };
 
@@ -601,7 +728,10 @@ bool WgRenderer::preUpdate()
 
 bool WgRenderer::postUpdate()
 {
-    return true;
+    auto success = !mContext.invalid() && mTextures.flushPreprocess(mContext);
+    for (auto shape : mPendingShapes) shape->done();
+    mPendingShapes.clear();
+    return success;
 }
 
 
@@ -611,25 +741,34 @@ void WgRenderer::damage(TVG_UNUSED RenderData rd, TVG_UNUSED const RenderRegion&
 }
 
 
-bool WgRenderer::partial(bool disable)
+bool WgRenderer::partial(TVG_UNUSED bool disable)
 {
     //TODO
     return false;
 }
 
+uint32_t WgRenderer::dirtyRegions() const
+{
+    return 1;
+}
+
+Result WgRenderer::dirtyRegions(Region* regions, TVG_UNUSED uint32_t cnt) const
+{
+    *regions = {0, 0, int32_t(mSurface.w), int32_t(mSurface.h)};
+    return Result::Success;
+}
 
 bool WgRenderer::intersectsShape(RenderData data, TVG_UNUSED const RenderRegion& region)
 {
     if (!data) return false;
-    auto shape = (WgRenderDataShape*)data;
+    auto shape = (WgShape*)data;
     RenderRegion bbox = {
-        {(int32_t)shape->aabb.min.x, (int32_t)shape->aabb.min.y},
-        {(int32_t)shape->aabb.max.x, (int32_t)shape->aabb.max.y}
-    };
+        (int32_t)shape->bbox.min.x, (int32_t)shape->bbox.min.y,
+        (int32_t)shape->bbox.max.x, (int32_t)shape->bbox.max.y};
     if (region.intersected(bbox)) {
         if (region.contained(bbox)) return true;
         WgIntersector intersector;
-        return intersector.intersectShape(RenderRegion::intersect(region, bbox), shape);
+        return intersector.intersect(shape, RenderRegion::intersect(region, bbox));
     }
     return false;
 }
@@ -638,9 +777,9 @@ bool WgRenderer::intersectsShape(RenderData data, TVG_UNUSED const RenderRegion&
 bool WgRenderer::intersectsImage(RenderData data, TVG_UNUSED const RenderRegion& region)
 {
     if (!data) return false;
-    auto picture = (WgRenderDataPicture*)data;
+    auto picture = (WgImage*)data;
     WgIntersector intersector;
-    if (intersector.intersectImage(region, picture)) return true;
+    if (intersector.intersect(picture, region)) return true;
     return false;
 }
 

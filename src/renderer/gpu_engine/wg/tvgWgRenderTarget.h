@@ -26,33 +26,36 @@
 #include "tvgWgPipelines.h"
 #include "tvgRender.h"
 
-struct WgRenderTarget {
+struct WgResolveTarget
+{
     WGPUTexture texture{};
-    WGPUTexture textureMS{};
     WGPUTextureView texView{};
+    WGPUBindGroup bgTexture{};        // Nearest + repeat for general compositing and pixel-aligned effects.
+    WGPUBindGroup bgTextureLinear{};  // Linear + clamp for subpixel sampling, such as motion blur.
+    uint32_t width{}, height{};
+
+    void initialize(WgContext& context, uint32_t width, uint32_t height);
+    WGPUBindGroup getBindGroupTextureLinear(WgContext& context);
+    void release(WgContext& context);
+};
+
+struct WgRenderTarget : WgResolveTarget
+{
+    WGPUTexture textureMS{};
     WGPUTextureView texViewMS{};
-    WGPUBindGroup bindGroupRead{};
-    WGPUBindGroup bindGroupWrite{};
-    WGPUBindGroup bindGroupTexture{};
-    uint32_t width{};
-    uint32_t height{};
 
-    void initialize(WgContext& context, uint32_t width, uint32_t height);
+    void initialize(WgContext& context, uint32_t width, uint32_t height, bool multisample = true);
     void release(WgContext& context);
 };
 
+struct WgRenderTargetPool
+{
+    Array<WgRenderTarget*> list, pool;
+    uint32_t width{}, height{};
 
-class WgRenderTargetPool {
-private:
-    Array<WgRenderTarget*> list;
-    Array<WgRenderTarget*> pool;
-    uint32_t width{};
-    uint32_t height{};
-public:
-    WgRenderTarget* allocate(WgContext& context);
-    void free(WgContext& context, WgRenderTarget* renderTarget);
-
-    void initialize(WgContext& context, uint32_t width, uint32_t height);
+    WgRenderTarget* allocate(WgContext& context, const RenderRegion& region);
+    void initialize(uint32_t width, uint32_t height);
     void release(WgContext& context);
 };
+
 #endif // _TVG_WG_RENDER_TARGET_H_

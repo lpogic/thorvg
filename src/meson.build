@@ -1,4 +1,5 @@
 compiler_flags = []
+linker_flags = []
 override_options = []
 
 lib_type = get_option('default_library')
@@ -10,13 +11,12 @@ else
 endif
 
 cc = meson.get_compiler('cpp')
+
+if host_machine.system() == 'windows'
+    compiler_flags += ['-DNOMINMAX']
+endif
+
 if cc.get_id() == 'clang-cl'
-    if simd_type == 'avx'
-        compiler_flags += ['/clang:-mavx']
-    endif
-    if simd_type == 'neon-arm'
-        compiler_flags += ['/clang:-mfpu=neon']
-    endif
     compiler_flags += ['/clang:-Wno-unknown-pragmas']
 
     if logging == false
@@ -29,16 +29,10 @@ if cc.get_id() == 'clang-cl'
                            '/clang:-fno-stack-protector', '/clang:-fno-unwind-tables' ,
                            '/clang:-fno-asynchronous-unwind-tables']
     endif
-elif (cc.get_id() == 'msvc')
-    compiler_flags += ['-DNOMINMAX']
-else
-    if simd_type == 'avx'
-        compiler_flags += ['-mavx']
-    endif
-    if simd_type == 'neon-arm'
-        compiler_flags += ['-mfpu=neon']
-    endif
+elif cc.get_id() != 'msvc'
     compiler_flags += ['-Wno-unknown-pragmas']
+    compiler_flags += cc.get_supported_arguments('-fno-sized-deallocation', '-ffunction-sections', '-fdata-sections')
+    linker_flags += cc.get_supported_link_arguments('-Wl,--gc-sections')
 
     if logging == false
         compiler_flags += ['-Wdouble-promotion']
@@ -52,10 +46,9 @@ endif
 
 subdir('common')
 subdir('renderer')
-subdir('loaders')
-subdir('savers')
+subdir('modules')
 
-thorvg_lib_dep = [common_dep, utils_dep, loader_dep, saver_dep]
+thorvg_lib_dep = [common_dep, utils_dep, module_dep]
 
 if host_machine.system() != 'windows' and host_machine.system() != 'android' and host_machine.system() != 'emscripten'
     thread_dep = meson.get_compiler('cpp').find_library('pthread')
@@ -72,6 +65,7 @@ thorvg_lib = library(
     dependencies           : thorvg_lib_dep,
     install                : true,
     cpp_args               : compiler_flags,
+    link_args              : linker_flags,
     gnu_symbol_visibility  : 'hidden',
     override_options       : override_options
 )

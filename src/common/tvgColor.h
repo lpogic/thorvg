@@ -38,12 +38,15 @@ namespace tvg
         uint8_t r, g, b, a;
     };
 
+    struct RGB32
+    {
+        int32_t r, g, b;
+    };
+
     struct HSL
     {
         float h, s, l;
     };
-
-    void hsl2rgb(float h, float s, float l, uint8_t& r, uint8_t& g, uint8_t& b);
 }
 
 #endif //_TVG_COLOR_H_

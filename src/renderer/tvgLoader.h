@@ -27,6 +27,7 @@
 #include "tvgCommon.h"
 #include "tvgRender.h"
 #include "tvgInlist.h"
+#include "tvgStr.h"
 #include "tvgAccessor.h"
 
 namespace tvg
@@ -36,11 +37,22 @@ struct AssetResolver
 {
     std::function<bool(Paint* paint, const char* src, void* data)> func;
     void* data;
+    bool fallback;
+};
+
+// Specifying how ownership of supplied data is handled.
+enum struct Ownership : uint8_t
+{
+    Borrow,   ///< The data remains owned by the caller and must stay valid while in use. (do not free it)
+    Copy,     ///< The data is copied, and the caller retains ownership of the original. (must free it)
+    Transfer  ///< Ownership of the data is transferred to the loaders. (must free it)
 };
 
 struct LoaderOps
 {
     Type caller;  // which requests this?
+    Ownership owner;
+    bool cacheable = true;
 };
 
 struct PictureOps : LoaderOps
@@ -49,8 +61,8 @@ struct PictureOps : LoaderOps
     const char* rpath;  // decide the relative path file if the file is loaded from memory
     bool accessible;    // allow the accessor
 
-    PictureOps(AssetResolver* resolver, const char* rpath, bool accessible) :
-        LoaderOps{Type::Picture}, resolver(resolver), rpath(rpath), accessible(accessible) {}
+    PictureOps(Ownership owner, AssetResolver* resolver, const char* rpath, bool accessible) :
+        LoaderOps{Type::Picture, owner, !resolver}, resolver(resolver), rpath(rpath), accessible(accessible) {}
 };
 
 struct Loader
@@ -63,7 +75,8 @@ struct Loader
 
     FileType type;               // current loader file type
     atomic<uint16_t> sharing{};  // reference count
-    bool readied = false;        // read done already.
+    Ownership owner = Ownership::Borrow;
+    bool readied = false;        // read done already
     bool cached = false;         // cached for sharing
 
     Loader(FileType type) : type(type) {}
@@ -73,22 +86,27 @@ struct Loader
         tvg::free(hashpath);
     }
 
-    void cache(uintptr_t data)
+    bool cache(uintptr_t data)
     {
+        if (!cacheable()) return false;
         hashkey = data;
         cached = true;
+        return true;
     }
 
-    void cache(char* data)
+    bool cache(const char* path)
     {
-        hashpath = data;
+        if (!cacheable()) return false;
+        hashpath = tvg::duplicate(path);
         cached = true;
+        return true;
     }
 
-    virtual bool open(const char* path, const LoaderOps* ops) { return false; }
-    virtual bool open(const char* data, uint32_t size, const LoaderOps* ops, bool copy) { return false; }
+    virtual Result open(const char* path, const LoaderOps& ops) { return Result::NonSupport; }
+    virtual Result open(const char* data, uint32_t size, const LoaderOps& ops) { return Result::NonSupport; }
     virtual bool resize(Paint* paint, float w, float h) { return false; }
-    virtual void sync() {};  // finish immediately if any async update jobs.
+    virtual bool sync() { return false; };  // finish immediately if any async update jobs, return true if something has been updated.
+    virtual bool cacheable() { return true; }
 
     virtual bool read()
     {
@@ -133,35 +151,41 @@ struct Loader
 
 struct ImageLoader : Loader
 {
-    static atomic<ColorSpace> cs;  // desired value
-
     float w = 0, h = 0;  // default image size
-    RenderSurface surface;
+    bool playable;       // true if this loader supports playback
 
-    ImageLoader(FileType type) : Loader(type) {}
+    ImageLoader(FileType type, bool playable = false) : Loader(type), playable(playable) {}
 
-    virtual bool animatable() { return false; }  // true if this loader supports animation.
-    virtual Paint* paint() { return nullptr; }
     virtual const AccessorEntity* access(uint32_t id) { return nullptr; }
     virtual void access(AccessorCallback& cb) {}
+    virtual Paint* paint() { return nullptr; }
+    virtual RenderSurface* bitmap() { return nullptr; }
+};
 
-    virtual RenderSurface* bitmap()
+struct BitmapLoader : ImageLoader
+{
+    static atomic<ColorSpace> cs;  // desired value
+
+    RenderSurface surface;
+
+    BitmapLoader(FileType type, bool playable = false) : ImageLoader(type, playable) {}
+
+    RenderSurface* bitmap() override
     {
-        if (surface.data) return &surface;
-        return nullptr;
+        return surface.data ? &surface : nullptr;
     }
 };
 
 struct AnimLoader : ImageLoader
 {
     float segmentBegin = 0.0f;
-    float segmentEnd;  // initialize the value with the total frame number
+    float segmentEnd = 0.0f;
 
-    AnimLoader(FileType type) : ImageLoader(type) {}
+    AnimLoader(FileType type) : ImageLoader(type, true) {}
     virtual ~AnimLoader() {}
 
     virtual bool frame(float no) = 0;  // set the current frame number
-    virtual float totalFrame() = 0;  // return the total frame count
+    virtual float totalFrame() { return segmentEnd - segmentBegin; }  // return the total frame count
     virtual float curFrame() = 0;  // return the current frame number
     virtual float duration() = 0;  // return the animation duration in seconds
     virtual Result segment(float begin, float end) = 0;
@@ -171,8 +195,6 @@ struct AnimLoader : ImageLoader
         if (begin) *begin = segmentBegin;
         if (end) *end = segmentEnd;
     }
-
-    bool animatable() override { return true; }
 };
 
 struct FontMetrics
@@ -182,6 +204,7 @@ struct FontMetrics
     Point align{}, box{}, spacing{1.0f, 1.0f};
     float fontSize = 0.0f;
     uint32_t lines = 1;  // line count
+    uint32_t length = 0;  // output glyph count
     TextWrap wrap = TextWrap::None;
 
     void* engine = nullptr;  // engine extension
@@ -206,7 +229,7 @@ struct FontLoader : Loader
     virtual void transform(Paint* paint, FontMetrics& fm, float italicShear) = 0;
     virtual void release(FontMetrics& fm) = 0;
     virtual void metrics(const FontMetrics& fm, TextMetrics& out) = 0;
-    virtual bool metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& out) = 0;
+    virtual bool metrics(const FontMetrics& fm, const char* ch, GlyphMetrics& out, const char** next) = 0;
     virtual void copy(const FontMetrics& in, FontMetrics& out) = 0;
     virtual bool measure(FontMetrics& fm, const char* utf8, int method, float widthLimit, int indexLimit, float* width, int* index) = 0;
 };

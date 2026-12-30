@@ -25,11 +25,19 @@
 namespace tvg
 {
 
-static uint32_t _pushVertex(Array<float>& array, float x, float y)
+static uint32_t _pushVertex(Array<Point>& array, const Point& point)
 {
-    array.push(x);
-    array.push(y);
-    return (array.count - 2) / 2;
+    array.grow(1);
+    array.data[array.count] = point;
+    return array.count++;
+}
+
+static void _pushTriangle(Array<uint32_t>& array, uint32_t a, uint32_t b, uint32_t c)
+{
+    array.grow(3);
+    array.data[array.count++] = a;
+    array.data[array.count++] = b;
+    array.data[array.count++] = c;
 }
 
 Stroker::Stroker(GlGeometryBuffer* buffer, float width, StrokeCap cap, StrokeJoin join, float miterLimit, float qualityScale) : mBuffer(buffer), mWidth(width), mMiterLimit(miterLimit), mQualityScale(qualityScale), mCap(cap), mJoin(join)
@@ -39,30 +47,31 @@ Stroker::Stroker(GlGeometryBuffer* buffer, float width, StrokeCap cap, StrokeJoi
 
 RenderRegion Stroker::bounds() const
 {
-    return {{int32_t(floor(mLeftTop.x)), int32_t(floor(mLeftTop.y))}, {int32_t(ceil(mRightBottom.x)), int32_t(ceil(mRightBottom.y))}};
+    return {int32_t(floor(mLeftTop.x)), int32_t(floor(mLeftTop.y)), int32_t(ceil(mRightBottom.x)), int32_t(ceil(mRightBottom.y))};
 }
 
 
-void Stroker::run(const RenderPath& path)
+void Stroker::run(const RenderPath& path, bool thinFill)
 {
-    mBuffer->vertex.reserve(path.pts.count * 4 + 16);
-    mBuffer->index.reserve(path.pts.count * 3);
+    mThinFill = thinFill;
+    overlapFree = !thinFill;
+    mProbe = {};
+    mDirections = 0;
+    mBuffer->vertex.reserve(path.pts.count * 4 + 8);
+    mBuffer->index.reserve(path.pts.count * 6);
 
     auto validStrokeCap = false;
     auto pts = path.pts.data;
 
-    ARRAY_FOREACH(cmd, path.cmds) {
-        switch (*cmd) {
+    for (auto& cmd : path.cmds) {
+        switch (cmd) {
             case PathCommand::MoveTo: {
                 if (validStrokeCap) { // check this, so we can skip if path only contains move instruction
                     cap();
                     validStrokeCap = false;
                 }
-                mState.firstPt = *pts;
-                mState.firstPtDir = {0.0f, 0.0f};
-                mState.prevPt = *pts;
-                mState.prevPtDir = {0.0f, 0.0f};
-                pts++;
+                mState.firstLength = 0.0f;  // The first segment initializes the remaining edge state.
+                mState.firstPt = mState.prevPt = *pts++;
                 validStrokeCap = false;
             } break;
             case PathCommand::LineTo: {
@@ -89,6 +98,12 @@ void Stroker::run(const RenderPath& path)
 
 void Stroker::cap()
 {
+    // Open contours monotone in either axis may turn both ways. Half-segment cuts
+    // keep joins independent, and their forward boundaries separate the caps.
+    auto monotone = (mDirections & 3) != 3 || (mDirections & 12) != 12;
+    overlapFree = overlapFree && mState.firstLength > 0.0f && (mCap == StrokeCap::Butt || mState.firstPt != mState.prevPt) &&
+                  (monotone || (mProbe.convex && mProbe.xDirChanges <= 1 && mProbe.yDirChanges <= 1 &&
+                   mProbe.winding * cross(mState.firstPtDir, mState.prevPtDir) >= 0.0f));
     if (mCap == StrokeCap::Butt) return;
 
     if (mCap == StrokeCap::Square) {
@@ -107,12 +122,18 @@ void Stroker::cap()
 }
 
 
-void Stroker::lineTo(const Point& curr)
+bool Stroker::lineTo(const Point& curr, bool internalJoin)
 {
     auto dir = (curr - mState.prevPt);
-    normalize(dir);
-
-    if (dir.x == 0.f && dir.y == 0.f) return;  //same point
+    auto len = length(dir);
+    if (tvg::zero(len) || !std::isfinite(len)) return false;
+    dir *= 1.0f / len;
+    if (overlapFree) {
+        if (mState.firstLength == 0.0f) overlapFree &= !mProbe.contourHasEdges;
+        // Keep collecting after the convexity probe rejects a change of winding.
+        mDirections |= (dir.x > 0.0f) | ((dir.x < 0.0f) << 1) | ((dir.y > 0.0f) << 2) | ((dir.y < 0.0f) << 3);
+        mProbe.addEdge(dir);
+    }
 
     auto normal = Point{-dir.y, dir.x};
     auto a = mState.prevPt + normal * radius();
@@ -120,10 +141,10 @@ void Stroker::lineTo(const Point& curr)
     auto c = curr + normal * radius();
     auto d = curr - normal * radius();
 
-    auto ia = _pushVertex(mBuffer->vertex, a.x, a.y);
-    auto ib = _pushVertex(mBuffer->vertex, b.x, b.y);
-    auto ic = _pushVertex(mBuffer->vertex, c.x, c.y);
-    auto id = _pushVertex(mBuffer->vertex, d.x, d.y);
+    auto ia = _pushVertex(mBuffer->vertex, a);
+    auto ib = _pushVertex(mBuffer->vertex, b);
+    auto ic = _pushVertex(mBuffer->vertex, c);
+    auto id = _pushVertex(mBuffer->vertex, d);
 
     /**
      *   a --------- c
@@ -132,24 +153,18 @@ void Stroker::lineTo(const Point& curr)
      *   b-----------d
      */
 
-    mBuffer->index.push(ia);
-    mBuffer->index.push(ib);
-    mBuffer->index.push(ic);
+    _pushTriangle(mBuffer->index, ia, ib, ic);
+    _pushTriangle(mBuffer->index, ib, id, ic);
 
-    mBuffer->index.push(ib);
-    mBuffer->index.push(id);
-    mBuffer->index.push(ic);
-
-    if (mState.prevPt == mState.firstPt) {
-        // first point after moveTo
-        mState.prevPt = curr;
-        mState.prevPtDir = dir;
+    if (mState.firstLength == 0.0f) {
         mState.firstPtDir = dir;
-    } else {
-        join(dir);
-        mState.prevPtDir = dir;
-        mState.prevPt = curr;
-    }
+        mState.firstLength = len;
+        mState.firstIndex = ia;
+    } else join(dir, len, ia, internalJoin);
+    mState.prevPtDir = dir;
+    mState.prevPt = curr;
+    mState.prevLength = len;
+    mState.prevIndex = ia;
 
     if (ia == 0) {
         mRightBottom.x = mLeftTop.x = curr.x;
@@ -160,6 +175,7 @@ void Stroker::lineTo(const Point& curr)
     mLeftTop.y = std::min(mLeftTop.y, std::min(std::min(a.y, b.y), std::min(c.y, d.y)));
     mRightBottom.x = std::max(mRightBottom.x, std::max(std::max(a.x, b.x), std::max(c.x, d.x)));
     mRightBottom.y = std::max(mRightBottom.y, std::max(std::max(a.y, b.y), std::max(c.y, d.y)));
+    return true;
 }
 
 
@@ -168,65 +184,86 @@ void Stroker::cubicTo(const Point& cnt1, const Point& cnt2, const Point& end)
     Bezier curve{ mState.prevPt, cnt1, cnt2, end };
 
     auto count = curve.segments(mQualityScale);
-    auto step = 1.f / count;
+    mBuffer->vertex.grow(count * 7u + 1u);
+    mBuffer->index.grow(count * 9u + 3u);
 
-    for (uint32_t i = 0; i <= count; i++) {
-        lineTo(curve.at(step * i));
+    auto step = 1.f / count;
+    auto internalJoin = false;
+    for (uint32_t i = 1; i <= count; ++i) {
+        if (lineTo(curve.at(step * i), internalJoin)) internalJoin = true;
     }
 }
 
 
 void Stroker::close()
 {
-    if (length(mState.prevPt - mState.firstPt) > 0.015625f) {
+    if (mState.firstLength == 0.0f) return;
+    auto delta = mState.prevPt - mState.firstPt;
+    if (dot(delta, delta) > 0.015625f * 0.015625f) {
         lineTo(mState.firstPt);
     }
 
-    // join firstPt with prevPt
-    join(mState.firstPtDir);
+    // A skipped closing edge cannot share an inner corner.
+    auto len = (mState.prevPt.x == mState.firstPt.x && mState.prevPt.y == mState.firstPt.y) ? mState.firstLength : 0.0f;
+    if (len == 0.0f) overlapFree = false;
+    if (overlapFree) mProbe.addEdge(mState.firstPtDir);
+    join(mState.firstPtDir, len, mState.firstIndex);
+    overlapFree &= mProbe.convex;
+    mState.firstLength = 0.0f;
+    mState.prevPt = mState.firstPt;
 }
 
 
-void Stroker::join(const Point& dir)
+void Stroker::join(const Point& dir, float len, uint32_t index, bool internalJoin)
 {
-    auto orient = orientation(mState.prevPt - mState.prevPtDir, mState.prevPt, mState.prevPt + dir);
+    auto turn = cross(mState.prevPtDir, dir);
 
-    if (orient == Orientation::Linear) {
+    if (tvg::zero(turn)) {
+        overlapFree &= mState.prevPtDir.x == dir.x && mState.prevPtDir.y == dir.y;
         if (mState.prevPtDir == dir) return;      // check is same direction
-        if (mJoin != StrokeJoin::Round) return;   // opposite direction
+        if (!internalJoin && mJoin != StrokeJoin::Round) return;   // opposite direction
 
-        auto normal = Point{-dir.y, dir.x};
-        auto p1 = mState.prevPt + normal * radius();
-        auto p2 = mState.prevPt - normal * radius();
-        auto oc = mState.prevPt + dir * radius();
-
-        round(p1, oc, mState.prevPt);
-        round(oc, p2, mState.prevPt);
+        round(mState.prevPt, internalJoin ? mState.prevPtDir : dir);
 
     } else {
         auto normal = Point{-dir.y, dir.x};
         auto prevNormal = Point{-mState.prevPtDir.y, mState.prevPtDir.x};
-        Point prevJoin, currJoin;
+        auto offset = turn < 0.0f ? radius() : -radius();
+        auto prevJoin = mState.prevPt + prevNormal * offset;
+        auto currJoin = mState.prevPt + normal * offset;
+        auto apex = mState.prevPt;
+        auto cosine = dot(mState.prevPtDir, dir);
+        auto denom = 1.0f + cosine;
+        auto trimmed = false;
 
-        if (orient == Orientation::CounterClockwise) {
-            prevJoin = mState.prevPt + prevNormal * radius();
-            currJoin = mState.prevPt + normal * radius();
-        } else {
-            prevJoin = mState.prevPt - prevNormal * radius();
-            currJoin = mState.prevPt - normal * radius();
+        if (!mThinFill && denom > FLOAT_EPSILON) {
+            // Choose the half-angle ratio that avoids cancellation near a reversal.
+            auto setback = radius() * (cosine < 0.0f ? (1.0f - cosine) / fabsf(turn) : fabsf(turn) / denom);
+            auto scale = std::max(std::max(fabsf(apex.x), fabsf(apex.y)), std::max(radius(), std::max(mState.prevLength, len)));
+            // Keep each cut within its half-segment so neighboring cuts and caps stay independent.
+            if (2.0f * setback + FLOAT_EPSILON * scale < std::min(mState.prevLength, len)) {
+                auto inner = apex - mState.prevPtDir * setback - prevNormal * offset;
+                auto side = turn < 0.0f ? 1u : 0u;
+                auto vertices = mBuffer->vertex.data;
+                vertices[mState.prevIndex + 2 + side] = vertices[index + side] = inner;
+                apex = inner;
+                trimmed = true;
+            }
         }
+        overlapFree &= trimmed;
 
-        if (mJoin == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt);
-        else if (mJoin == StrokeJoin::Bevel) bevel(prevJoin, currJoin, mState.prevPt);
-        else round(prevJoin, currJoin, mState.prevPt);
+        auto style = internalJoin ? gpuCubicJoin(mState.prevPtDir, dir, radius() * mQualityScale) : mJoin;
+        if (style == StrokeJoin::Miter) miter(prevJoin, currJoin, mState.prevPt, apex);
+        else if (style == StrokeJoin::Bevel) bevel(prevJoin, currJoin, apex);
+        else round(prevJoin, currJoin, mState.prevPt, apex);
     }
 }
 
 
-void Stroker::round(const Point &prev, const Point& curr, const Point& center)
+void Stroker::round(const Point &prev, const Point& curr, const Point& center, const Point& apex)
 {
-    auto orient = orientation(prev, center, curr);
-    if (orient == Orientation::Linear) return;
+    auto turn = cross(center - prev, curr - prev);
+    if (turn == 0.0f) return;
 
     mLeftTop.x = std::min(mLeftTop.x, std::min(center.x, std::min(prev.x, curr.x)));
     mLeftTop.y = std::min(mLeftTop.y, std::min(center.y, std::min(prev.y, curr.y)));
@@ -236,27 +273,26 @@ void Stroker::round(const Point &prev, const Point& curr, const Point& center)
     auto startAngle = tvg::atan(prev - center);
     auto endAngle = tvg::atan(curr - center);
 
-    if (orient == Orientation::Clockwise) {
+    if (turn > 0.0f) {
         if (endAngle > startAngle) endAngle -= 2 * MATH_PI;
     } else {
         if (endAngle < startAngle) endAngle += 2 * MATH_PI;
     }
 
     auto arcAngle = endAngle - startAngle;
-    auto count = arcSegmentsCnt(arcAngle, radius() * mQualityScale);
+    auto count = std::max(2u, gpuArcSegmentsCnt(arcAngle, radius() * mQualityScale));
 
-    auto c = _pushVertex(mBuffer->vertex, center.x, center.y);
-    auto pi = _pushVertex(mBuffer->vertex, prev.x, prev.y);
+    auto c = _pushVertex(mBuffer->vertex, apex);
+    auto pi = _pushVertex(mBuffer->vertex, prev);
     auto step = (endAngle - startAngle) / (count - 1);
 
-    for (uint32_t i = 1; i < static_cast<uint32_t>(count); i++) {
+    for (uint32_t i = 1; i < count; i++) {
         auto angle = startAngle + step * i;
-        Point out = {center.x + cos(angle) * radius(), center.y + sin(angle) * radius()};
-        auto oi = _pushVertex(mBuffer->vertex, out.x, out.y);
+        // Keep the shared edge exact so adjacent arcs and segments do not overlap.
+        Point out = (i + 1 == count) ? curr : Point{center.x + cos(angle) * radius(), center.y + sin(angle) * radius()};
+        auto oi = _pushVertex(mBuffer->vertex, out);
 
-        mBuffer->index.push(c);
-        mBuffer->index.push(pi);
-        mBuffer->index.push(oi);
+        _pushTriangle(mBuffer->index, c, pi, oi);
 
         pi = oi;
 
@@ -270,20 +306,18 @@ void Stroker::round(const Point &prev, const Point& curr, const Point& center)
 
 void Stroker::roundPoint(const Point &p)
 {
-    auto count = arcSegmentsCnt(2.0f * MATH_PI, radius() * mQualityScale);
-    auto c = _pushVertex(mBuffer->vertex, p.x, p.y);
+    auto count = gpuArcSegmentsCnt(2.0f * MATH_PI, radius() * mQualityScale);
+    auto c = _pushVertex(mBuffer->vertex, p);
     auto step = 2.0f * MATH_PI / (count - 1);
 
     for (uint32_t i = 1; i <= static_cast<uint32_t>(count); i++) {
         float angle = i * step;
         Point dir = {cos(angle), sin(angle)};
         Point out = p + dir * radius();
-        auto oi = _pushVertex(mBuffer->vertex, out.x, out.y);
+        auto oi = _pushVertex(mBuffer->vertex, out);
 
         if (oi > 1) {
-            mBuffer->index.push(c);
-            mBuffer->index.push(oi);
-            mBuffer->index.push(oi - 1);
+            _pushTriangle(mBuffer->index, c, oi, oi - 1);
         }
     }
 
@@ -294,7 +328,7 @@ void Stroker::roundPoint(const Point &p)
 }
 
 
-void Stroker::miter(const Point& prev, const Point& curr, const Point& center)
+void Stroker::miter(const Point& prev, const Point& curr, const Point& center, const Point& apex)
 {
     auto pp1 = prev - center;
     auto pp2 = curr - center;
@@ -302,24 +336,21 @@ void Stroker::miter(const Point& prev, const Point& curr, const Point& center)
     auto k = 2.f * radius() * radius() / (out.x * out.x + out.y * out.y);
     auto pe = out * k;
 
-    if (length(pe) >= mMiterLimit * radius()) {
-        bevel(prev, curr, center);
+    // if (length(pe) >= mMiterLimit * radius())
+    auto limit = mMiterLimit * radius();
+    if (dot(pe, pe) >= limit * limit) {
+        bevel(prev, curr, apex);
         return;
     }
 
     auto join = center + pe;
-    auto c = _pushVertex(mBuffer->vertex, center.x, center.y);
-    auto cp1 = _pushVertex(mBuffer->vertex, prev.x, prev.y);
-    auto cp2 = _pushVertex(mBuffer->vertex, curr.x, curr.y);
-    auto e = _pushVertex(mBuffer->vertex, join.x, join.y);
+    auto c = _pushVertex(mBuffer->vertex, apex);
+    auto cp1 = _pushVertex(mBuffer->vertex, prev);
+    auto cp2 = _pushVertex(mBuffer->vertex, curr);
+    auto e = _pushVertex(mBuffer->vertex, join);
 
-    mBuffer->index.push(c);
-    mBuffer->index.push(cp1);
-    mBuffer->index.push(e);
-
-    mBuffer->index.push(e);
-    mBuffer->index.push(cp2);
-    mBuffer->index.push(c);
+    _pushTriangle(mBuffer->index, c, cp1, e);
+    _pushTriangle(mBuffer->index, e, cp2, c);
 
     mLeftTop.x = std::min(mLeftTop.x, join.x);
     mLeftTop.y = std::min(mLeftTop.y, join.y);
@@ -329,15 +360,13 @@ void Stroker::miter(const Point& prev, const Point& curr, const Point& center)
 }
 
 
-void Stroker::bevel(const Point& prev, const Point& curr, const Point& center)
+void Stroker::bevel(const Point& prev, const Point& curr, const Point& apex)
 {
-    auto a = _pushVertex(mBuffer->vertex, prev.x, prev.y);
-    auto b = _pushVertex(mBuffer->vertex, curr.x, curr.y);
-    auto c = _pushVertex(mBuffer->vertex, center.x, center.y);
+    auto a = _pushVertex(mBuffer->vertex, prev);
+    auto b = _pushVertex(mBuffer->vertex, curr);
+    auto c = _pushVertex(mBuffer->vertex, apex);
 
-    mBuffer->index.push(a);
-    mBuffer->index.push(b);
-    mBuffer->index.push(c);
+    _pushTriangle(mBuffer->index, a, b, c);
 }
 
 
@@ -350,18 +379,13 @@ void Stroker::square(const Point& p, const Point& outDir)
     auto c = a + outDir * radius();
     auto d = b + outDir * radius();
 
-    auto ai = _pushVertex(mBuffer->vertex, a.x, a.y);
-    auto bi = _pushVertex(mBuffer->vertex, b.x, b.y);
-    auto ci = _pushVertex(mBuffer->vertex, c.x, c.y);
-    auto di = _pushVertex(mBuffer->vertex, d.x, d.y);
+    auto ai = _pushVertex(mBuffer->vertex, a);
+    auto bi = _pushVertex(mBuffer->vertex, b);
+    auto ci = _pushVertex(mBuffer->vertex, c);
+    auto di = _pushVertex(mBuffer->vertex, d);
 
-    mBuffer->index.push(ai);
-    mBuffer->index.push(bi);
-    mBuffer->index.push(ci);
-
-    mBuffer->index.push(ci);
-    mBuffer->index.push(bi);
-    mBuffer->index.push(di);
+    _pushTriangle(mBuffer->index, ai, bi, ci);
+    _pushTriangle(mBuffer->index, ci, bi, di);
 
     mLeftTop.x = std::min(mLeftTop.x, std::min(std::min(a.x, b.x), std::min(c.x, d.x)));
     mLeftTop.y = std::min(mLeftTop.y, std::min(std::min(a.y, b.y), std::min(c.y, d.y)));
@@ -380,18 +404,13 @@ void Stroker::squarePoint(const Point& p)
     auto c = p - offsetX - offsetY;
     auto d = p + offsetX - offsetY;
 
-    auto ai = _pushVertex(mBuffer->vertex, a.x, a.y);
-    auto bi = _pushVertex(mBuffer->vertex, b.x, b.y);
-    auto ci = _pushVertex(mBuffer->vertex, c.x, c.y);
-    auto di = _pushVertex(mBuffer->vertex, d.x, d.y);
+    auto ai = _pushVertex(mBuffer->vertex, a);
+    auto bi = _pushVertex(mBuffer->vertex, b);
+    auto ci = _pushVertex(mBuffer->vertex, c);
+    auto di = _pushVertex(mBuffer->vertex, d);
 
-    mBuffer->index.push(ai);
-    mBuffer->index.push(bi);
-    mBuffer->index.push(ci);
-
-    mBuffer->index.push(ci);
-    mBuffer->index.push(di);
-    mBuffer->index.push(ai);
+    _pushTriangle(mBuffer->index, ai, bi, ci);
+    _pushTriangle(mBuffer->index, ci, di, ai);
 
     mLeftTop.x = std::min(mLeftTop.x, std::min(std::min(a.x, b.x), std::min(c.x, d.x)));
     mLeftTop.y = std::min(mLeftTop.y, std::min(std::min(a.y, b.y), std::min(c.y, d.y)));
@@ -407,119 +426,8 @@ void Stroker::round(const Point& p, const Point& outDir)
     auto b = p - normal * radius();
     auto c = p + outDir * radius();
 
-    round(a, c, p);
-    round(c, b, p);
-}
-
-
-BWTessellator::BWTessellator(GlGeometryBuffer* buffer): mBuffer(buffer)
-{
-}
-
-void BWTessellator::tessellate(const RenderPath& path)
-{
-    auto cmds = path.cmds.data;
-    auto cmdCnt = path.cmds.count;
-    auto pts = path.pts.data;
-    auto ptsCnt = path.pts.count;
-
-    if (ptsCnt <= 2) return;
-
-    uint32_t firstIndex = 0;
-    uint32_t prevIndex = 0;
-    Point firstPt = {};
-    Point prevPt = {};
-    GpuConvexProbe probe;
-    bool contourClosed = false;
-
-    mBuffer->vertex.reserve(ptsCnt * 2);
-    mBuffer->index.reserve((ptsCnt - 2) * 3);
-
-    auto finishContour = [&]() {
-        if (prevIndex == 0 || contourClosed) return;
-        probe.addContourClose(firstPt - prevPt);
-        contourClosed = true;
-    };
-
-    for (uint32_t i = 0; i < cmdCnt; i++) {
-        switch(cmds[i]) {
-            case PathCommand::MoveTo: {
-                finishContour();
-                probe.nextContour();
-                firstIndex = pushVertex(pts->x, pts->y);
-                firstPt = prevPt = *pts;
-                prevIndex = 0;
-                contourClosed = false;
-                pts++;
-            } break;
-            case PathCommand::LineTo: {
-                auto edge = *pts - prevPt;
-                if (prevIndex == 0) {
-                    prevIndex = pushVertex(pts->x, pts->y);
-                    probe.addEdge(edge);
-                    prevPt = *pts++;
-                } else {
-                    probe.addEdge(edge);
-                    auto currIndex = pushVertex(pts->x, pts->y);
-                    pushTriangle(firstIndex, prevIndex, currIndex);
-                    prevIndex = currIndex;
-                    prevPt = *pts++;
-                }
-            } break;
-            case PathCommand::CubicTo: {
-                Bezier curve{pts[-1], pts[0], pts[1], pts[2]};
-                if (probe.convex && gpuEdgesCross(curve.start, curve.ctrl1, curve.ctrl2, curve.end)) probe.convex = false;
-
-                auto stepCount = curve.segments();
-                if (stepCount <= 1) stepCount = 2;
-                float step = 1.f / stepCount;
-                auto curvePrevPt = prevPt;
-
-                for (uint32_t s = 1; s <= static_cast<uint32_t>(stepCount); s++) {
-                    auto pt = curve.at(step * s);
-                    probe.addEdge(pt - curvePrevPt);
-                    auto currIndex = pushVertex(pt.x, pt.y);
-                    curvePrevPt = pt;
-                    if (prevIndex == 0) { prevIndex = currIndex; continue; }
-                    pushTriangle(firstIndex, prevIndex, currIndex);
-                    prevIndex = currIndex;
-                }
-                prevPt = curve.end;
-                pts += 3;
-            } break;
-            case PathCommand::Close: {
-                finishContour();
-            } break;
-            default:
-                break;
-        }
-    }
-
-    finishContour();
-    convex = probe.convex;
-}
-
-
-RenderRegion BWTessellator::bounds() const
-{
-    return {{int32_t(floor(bbox.min.x)), int32_t(floor(bbox.min.y))}, {int32_t(ceil(bbox.max.x)), int32_t(ceil(bbox.max.y))}};
-}
-
-
-uint32_t BWTessellator::pushVertex(float x, float y)
-{
-    auto index = _pushVertex(mBuffer->vertex, x, y);
-    if (index == 0) bbox.max = bbox.min = {x, y};
-    else bbox = {{std::min(bbox.min.x, x), std::min(bbox.min.y, y)}, {std::max(bbox.max.x, x), std::max(bbox.max.y, y)}};
-    return index;
-}
-
-
-void BWTessellator::pushTriangle(uint32_t a, uint32_t b, uint32_t c)
-{
-    mBuffer->index.push(a);
-    mBuffer->index.push(b);
-    mBuffer->index.push(c);
+    round(a, c, p, p);
+    round(c, b, p, p);
 }
 
 }  // namespace tvg

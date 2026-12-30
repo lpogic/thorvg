@@ -2,6 +2,10 @@
 # Being listed as a code owner does not necessarily indicate copyright ownership of the code.
 
 * @hermet
+/src/renderer/cpu_engine @Nor-s
 /src/renderer/gpu_engine @wenjieshen
-/src/loaders/lottie @tinyjin @Nor-s
-/src/loaders/svg @JSUYA
+/src/modules/svg @JSUYA
+/src/modules/png @Nor-s
+/src/modules/webp @Nor-s
+/src/modules/media @Nor-s
+/src/modules/gif/load @BenjaminHalko

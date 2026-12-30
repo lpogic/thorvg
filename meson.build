@@ -1,7 +1,7 @@
 project('thorvg',
         'cpp',
         default_options : ['buildtype=debugoptimized', 'b_sanitize=none', 'werror=false', 'optimization=3', 'cpp_std=c++14'],
-        version : '1.0.0',
+        version : '1.2.0',
         license : 'MIT')
 
 v_array = meson.project_version().split('.')
@@ -9,15 +9,16 @@ vmaj = v_array[0]
 
 config_h = configuration_data()
 
-src_dir = '/'.join(meson.current_source_dir().split('\\'))
-add_project_arguments('-DTEST_DIR="@0@/test/resources"'.format(src_dir),
-                      language : 'cpp')
-
 config_h.set_quoted('THORVG_VERSION_STRING', meson.project_version())
 
 # Multi-Tasking
 if get_option('threads')
   config_h.set10('THORVG_THREAD_SUPPORT', true)
+endif
+
+# Allocator
+if get_option('allocator')
+  config_h.set10('THORVG_ALLOCATOR_SUPPORT', true)
 endif
 
 # Engines
@@ -46,29 +47,29 @@ if get_option('partial')
   config_h.set10('THORVG_PARTIAL_RENDER_SUPPORT', true)
 endif
 
-# Tools
-all_tools = get_option('tools').contains('all')
-lottie2gif = all_tools or get_option('tools').contains('lottie2gif')
-svg2png = all_tools or get_option('tools').contains('svg2png')
-
 # Loaders
 all_loaders = get_option('loaders').contains('all')
-svg_loader = all_loaders or get_option('loaders').contains('svg') or svg2png
+svg_loader = all_loaders or get_option('loaders').contains('svg')
 png_loader = all_loaders or get_option('loaders').contains('png')
 jpg_loader = all_loaders or get_option('loaders').contains('jpg')
-lottie_loader = all_loaders or get_option('loaders').contains('lottie') or lottie2gif
+lottie_loader = all_loaders or get_option('loaders').contains('lottie')
 ttf_loader = all_loaders or get_option('loaders').contains('ttf')
 otf_loader = all_loaders or get_option('loaders').contains('otf')
 webp_loader = all_loaders or get_option('loaders').contains('webp')
+gif_loader = all_loaders or get_option('loaders').contains('gif')
+
+# experimental in the development
+media_loader = get_option('loaders').contains('media')
 
 # Savers
 all_savers = get_option('savers').contains('all')
-gif_saver = all_savers or get_option('savers').contains('gif') or lottie2gif
+gif_saver = all_savers or get_option('savers').contains('gif')
+png_saver = all_savers or get_option('savers').contains('png')
 
 # Logging
 logging = get_option('log')
 
-# Loaders/savers/tools config
+# Loaders/savers config
 if svg_loader
     config_h.set10('THORVG_SVG_LOADER_SUPPORT', true)
 endif
@@ -79,6 +80,10 @@ endif
 
 if jpg_loader
     config_h.set10('THORVG_JPG_LOADER_SUPPORT', true)
+endif
+
+if gif_loader
+    config_h.set10('THORVG_GIF_LOADER_SUPPORT', true)
 endif
 
 if lottie_loader
@@ -99,25 +104,20 @@ if webp_loader
     config_h.set10('THORVG_WEBP_LOADER_SUPPORT', true)
 endif
 
+if media_loader
+    config_h.set10('THORVG_MEDIA_LOADER_SUPPORT', true)
+endif
+
 if gif_saver
     config_h.set10('THORVG_GIF_SAVER_SUPPORT', true)
 endif
 
+if png_saver
+    config_h.set10('THORVG_PNG_SAVER_SUPPORT', true)
+endif
+
 # Vectorization
 simd_type = 'none'
-
-if get_option('simd')
-  if host_machine.cpu_family().startswith('x86')
-    config_h.set10('THORVG_AVX_VECTOR_SUPPORT', true)
-    simd_type = 'avx'
-  elif host_machine.cpu_family().startswith('arm')
-    config_h.set10('THORVG_NEON_VECTOR_SUPPORT', true)
-    simd_type = 'neon-arm'
-  elif host_machine.cpu().startswith('aarch')
-    config_h.set10('THORVG_NEON_VECTOR_SUPPORT', true)
-    simd_type = 'neon-aarch'
-  endif
-endif
 
 # Bindings
 if get_option('bindings').contains('capi')
@@ -134,15 +134,14 @@ if get_option('file') == true
     config_h.set10('THORVG_FILE_IO_SUPPORT', true)
 endif
 
-
 # Extra
-lottie_exp = lottie_loader and get_option('extra').contains('lottie_exp')
+lottie_exp = lottie_loader and (get_option('extra').contains('all') or get_option('extra').contains('lottie_exp'))
 
 if lottie_exp
     config_h.set10('THORVG_LOTTIE_EXPRESSIONS_SUPPORT', true)
 endif
 
-openmp = get_option('extra').contains('openmp')
+openmp = get_option('extra').contains('all') or get_option('extra').contains('openmp')
 
 if openmp
     config_h.set10('THORVG_OPENMP_SUPPORT', true)
@@ -163,19 +162,24 @@ endif
 # Miscellaneous
 config_h.set10('WIN32_LEAN_AND_MEAN', true)
 
+headers = [include_directories('inc'), include_directories('.')]
+
+subdir('inc')
+subdir('src')
+
 configure_file(
     output: 'config.h',
     configuration: config_h
 )
 
-headers = [include_directories('inc'), include_directories('.')]
-
-subdir('inc')
-subdir('src')
-subdir('tools')
-
-if get_option('tests')
-   subdir('test')
+tests = get_option('tests')
+if tests
+    if import('fs').exists('test/meson.build')
+        subdir('test')
+    else
+        warning('Unit tests are unavailable; skipping tests.')
+        tests = false
+    endif
 endif
 
 summary(
@@ -184,10 +188,11 @@ summary(
     'Prefix': get_option('prefix'),
     'File I/O': get_option('file'),
     'Multi-Tasking': get_option('threads'),
+    'Custom Allocator': get_option('allocator'),
     'Partial Rendering': get_option('partial'),
-    'SIMD Instruction': simd_type,
+    'SIMD': simd_type,
     'Log Message': get_option('log'),
-    'Tests': get_option('tests')
+    'Tests': tests
   },
   bool_yn: true,
 )
@@ -198,7 +203,7 @@ summary(
     'GL': gl_engine,
     'WebGPU': wg_engine,
   },
-  section: 'Raster Engine',
+  section: 'Render Backend',
   bool_yn: true,
 )
 
@@ -211,6 +216,8 @@ summary(
     'PNG': png_loader,
     'JPG': jpg_loader,
     'WEBP': webp_loader,
+    'GIF': gif_loader,
+    'MEDIA': media_loader,
   },
   section: 'Loader',
   bool_yn: true,
@@ -219,6 +226,7 @@ summary(
 summary(
   {
     'GIF': gif_saver,
+    'PNG': png_saver,
   },
   section: 'Saver',
   bool_yn: true,
@@ -229,15 +237,6 @@ summary(
     'CAPI': get_option('bindings').contains('capi'),
   },
   section: 'Binding',
-  bool_yn: true,
-)
-
-summary(
-  {
-    'Svg2Png': svg2png,
-    'Lottie2Gif': lottie2gif,
-  },
-  section: 'Tool',
   bool_yn: true,
 )
 

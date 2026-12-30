@@ -37,11 +37,28 @@ namespace tvg
 using RenderData = void*;
 using RenderColor = tvg::RGBA;
 using pixel_t = uint32_t;
+using word_t = intptr_t;
+using uword_t = uintptr_t;
 
 #define DASH_PATTERN_THRESHOLD 0.001f
 
 //TODO: Separate Color & Opacity for more detailed conditional check
-enum RenderUpdateFlag : uint16_t {None = 0, Path = 1, Color = 2, Gradient = 4, Stroke = 8, Transform = 16, Image = 32, GradientStroke = 64, Blend = 128, Clip = 256, All = 0xffff};
+enum RenderUpdateFlag : uint16_t
+{
+    None = 0,
+    Path = 1 << 0,
+    Color = 1 << 1,
+    Gradient = 1 << 2,
+    Stroke = 1 << 3,
+    Transform = 1 << 4,
+    Image = 1 << 5,
+    GradientStroke = 1 << 6,
+    Blend = 1 << 7,
+    Clip = 1 << 8,
+    Children = 1 << 9,  // Force update propagation to child paints
+    All = 0xffff
+};
+
 enum CompositionFlag : uint8_t {Invalid = 0, Opacity = 1, Blending = 2, Masking = 4, PostProcessing = 8};  //Composition Purpose
 
 static inline void operator|=(RenderUpdateFlag& a, const RenderUpdateFlag b)
@@ -72,21 +89,11 @@ struct RenderSurface
     ColorSpace cs = ColorSpace::Unknown;
     uint8_t channelSize = 0;
     bool premultiplied = false;         //Alpha-premultiplied
+    bool opaque = false;                // If true, the alpha channel can be ignored.
 
-    RenderSurface()
-    {
-    }
-
-    RenderSurface(const RenderSurface* rhs)
-    {
-        data = rhs->data;
-        stride = rhs->stride;
-        w = rhs->w;
-        h = rhs->h;
-        cs = rhs->cs;
-        channelSize = rhs->channelSize;
-        premultiplied = rhs->premultiplied;
-    }
+    RenderSurface() = default;
+    RenderSurface(const RenderSurface* rhs);
+    void setup(pixel_t* data, uint32_t stride, uint32_t w, uint32_t h, uint8_t channelSize, ColorSpace cs);
 };
 
 struct RenderCompositor
@@ -95,59 +102,63 @@ struct RenderCompositor
     uint8_t opacity;
 };
 
-struct RenderRegion
+struct RenderRegion : Region
 {
-    struct {
-        int32_t x, y;
-    } min, max;
+    RenderRegion() = default;
+    constexpr RenderRegion(int32_t xMin, int32_t yMin, int32_t xMax, int32_t yMax) : Region{xMin, yMin, xMax, yMax} {}
 
     static constexpr RenderRegion intersect(const RenderRegion& lhs, const RenderRegion& rhs)
     {
-        RenderRegion ret = {{std::max(lhs.min.x, rhs.min.x), std::max(lhs.min.y, rhs.min.y)}, {std::min(lhs.max.x, rhs.max.x), std::min(lhs.max.y, rhs.max.y)}};
+        RenderRegion ret = {std::max(lhs.xMin, rhs.xMin), std::max(lhs.yMin, rhs.yMin), std::min(lhs.xMax, rhs.xMax), std::min(lhs.yMax, rhs.yMax)};
         // Not intersected: collapse to zero-area region
-        if (ret.min.x > ret.max.x) ret.max.x = ret.min.x;
-        if (ret.min.y > ret.max.y) ret.max.y = ret.min.y;
+        if (ret.xMin > ret.xMax) ret.xMax = ret.xMin;
+        if (ret.yMin > ret.yMax) ret.yMax = ret.yMin;
         return ret;
     }
 
     static constexpr RenderRegion add(const RenderRegion& lhs, const RenderRegion& rhs)
     {
-        return {{std::min(lhs.min.x, rhs.min.x), std::min(lhs.min.y, rhs.min.y)}, {std::max(lhs.max.x, rhs.max.x), std::max(lhs.max.y, rhs.max.y)}};
+        return {std::min(lhs.xMin, rhs.xMin), std::min(lhs.yMin, rhs.yMin), std::max(lhs.xMax, rhs.xMax), std::max(lhs.yMax, rhs.yMax)};
     }
 
     void intersect(const RenderRegion& rhs);
 
     void add(const RenderRegion& rhs)
     {
-        if (rhs.min.x < min.x) min.x = rhs.min.x;
-        if (rhs.min.y < min.y) min.y = rhs.min.y;
-        if (rhs.max.x > max.x) max.x = rhs.max.x;
-        if (rhs.max.y > max.y) max.y = rhs.max.y;
+        if (rhs.xMin < xMin) xMin = rhs.xMin;
+        if (rhs.yMin < yMin) yMin = rhs.yMin;
+        if (rhs.xMax > xMax) xMax = rhs.xMax;
+        if (rhs.yMax > yMax) yMax = rhs.yMax;
+    }
+
+    bool inside(const Point& pt) const
+    {
+        return (pt.x >= xMin && pt.x < xMax && pt.y >= yMin && pt.y < yMax);
     }
 
     bool contained(const RenderRegion& rhs) const
     {
-        return (min.x <= rhs.min.x && max.x >= rhs.max.x && min.y <= rhs.min.y && max.y >= rhs.max.y);
+        return (xMin <= rhs.xMin && xMax >= rhs.xMax && yMin <= rhs.yMin && yMax >= rhs.yMax);
     }
 
     bool intersected(const RenderRegion& rhs) const
     {
-        return (rhs.min.x < max.x && rhs.max.x > min.x && rhs.min.y < max.y && rhs.max.y > min.y);
+        return (rhs.xMin < xMax && rhs.xMax > xMin && rhs.yMin < yMax && rhs.yMax > yMin);
     }
 
     bool operator==(const RenderRegion& rhs) const
     {
-        return (min.x == rhs.min.x && min.y == rhs.min.y && max.x == rhs.max.x && max.y == rhs.max.y);
+        return (xMin == rhs.xMin && yMin == rhs.yMin && xMax == rhs.xMax && yMax == rhs.yMax);
     }
 
-    void reset() { min.x = min.y = max.x = max.y = 0; }
-    bool valid() const { return (max.x > min.x && max.y > min.y); }
+    void reset() { xMin = yMin = xMax = yMax = 0; }
+    bool valid() const { return (xMax > xMin && yMax > yMin); }
     bool invalid() const { return !valid(); }
 
-    int32_t sx() const { return min.x; }
-    int32_t sy() const { return min.y; }
-    int32_t sw() const { return max.x - min.x; }
-    int32_t sh() const { return max.y - min.y; }
+    int32_t sx() const { return xMin; }
+    int32_t sy() const { return yMin; }
+    int32_t sw() const { return xMax - xMin; }
+    int32_t sh() const { return yMax - yMin; }
 
     uint32_t x() const { return (uint32_t) sx(); }
     uint32_t y() const { return (uint32_t) sy(); }
@@ -175,7 +186,7 @@ struct RenderRegion
             return on;
         }
 
-        bool deactivated()
+        bool deactivated() const
         {
             return (!support || disabled);
         }
@@ -185,9 +196,18 @@ struct RenderRegion
             return partitions[idx].region;
         }
 
-        const Array<RenderRegion>& get(int idx)
+        const Array<RenderRegion>& get(int idx) const
         {
             return partitions[idx].list[partitions[idx].current];
+        }
+
+        uint32_t count() const
+        {
+            uint32_t count = 0;
+            for (int idx = 0; idx < PARTITIONING; ++idx) {
+                count += get(idx).count;
+            }
+            return count;
         }
 
     private:
@@ -215,10 +235,15 @@ struct RenderRegion
         bool add(TVG_UNUSED const RenderRegion& bbox) { return true; }
         bool add(TVG_UNUSED const RenderRegion& prv, TVG_UNUSED const RenderRegion& cur) { return true; }
         void clear() {}
+        uint32_t count() const { return 0; }
         bool deactivate(TVG_UNUSED bool on) { return true; }
-        bool deactivated() { return true; }
+        bool deactivated() const { return true; }
         const RenderRegion& partition(TVG_UNUSED int idx) { static RenderRegion tmp{}; return tmp; }
-        const Array<RenderRegion>& get(TVG_UNUSED int idx) { static Array<RenderRegion> tmp; return tmp; }
+        const Array<RenderRegion>& get(TVG_UNUSED int idx) const
+        {
+            static Array<RenderRegion> tmp;
+            return tmp;
+        }
     };
 #endif
 
@@ -394,13 +419,19 @@ struct RenderShape
     RenderPath path;
     Fill *fill = nullptr;
     RenderColor color{};
-    RenderStroke *stroke = nullptr;
+    RenderStroke *strk = nullptr;
     FillRule rule = FillRule::NonZero;
 
     ~RenderShape()
     {
         delete(fill);
-        delete(stroke);
+        delete(strk);
+    }
+
+    RenderStroke* stroke()
+    {
+        if (!strk) strk = new RenderStroke;
+        return strk;
     }
 
     void fillColor(uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a) const
@@ -413,57 +444,57 @@ struct RenderShape
 
     bool trimpath() const
     {
-        return stroke ? stroke->trim.valid() : false;
+        return strk ? strk->trim.valid() : false;
     }
 
     bool strokeFirst() const
     {
-        return (stroke && stroke->first) ? true : false;
+        return (strk && strk->first) ? true : false;
     }
 
     float strokeWidth() const
     {
-        return stroke ? stroke->width : 0.0f;
+        return strk ? strk->width : 0.0f;
     }
 
     bool strokeFill(uint8_t* r, uint8_t* g, uint8_t* b, uint8_t* a) const
     {
-        if (!stroke) return false;
+        if (!strk) return false;
 
-        if (r) *r = stroke->color.r;
-        if (g) *g = stroke->color.g;
-        if (b) *b = stroke->color.b;
-        if (a) *a = stroke->color.a;
+        if (r) *r = strk->color.r;
+        if (g) *g = strk->color.g;
+        if (b) *b = strk->color.b;
+        if (a) *a = strk->color.a;
 
         return true;
     }
 
     const Fill* strokeFill() const
     {
-        return stroke ? stroke->fill : nullptr;
+        return strk ? strk->fill : nullptr;
     }
 
     uint32_t strokeDash(const float** dashPattern, float* offset) const
     {
-        if (!stroke) return 0;
-        if (dashPattern) *dashPattern = stroke->dash.pattern;
-        if (offset) *offset = stroke->dash.offset;
-        return stroke->dash.count;
+        if (!strk) return 0;
+        if (dashPattern) *dashPattern = strk->dash.pattern;
+        if (offset) *offset = strk->dash.offset;
+        return strk->dash.count;
     }
 
     StrokeCap strokeCap() const
     {
-        return stroke ? stroke->cap : StrokeCap::Square;
+        return strk ? strk->cap : StrokeCap::Square;
     }
 
     StrokeJoin strokeJoin() const
     {
-        return stroke ? stroke->join : StrokeJoin::Bevel;
+        return strk ? strk->join : StrokeJoin::Bevel;
     }
 
     float strokeMiterlimit() const
     {
-        return stroke ? stroke->miterlimit : 4.0f;
+        return strk ? strk->miterlimit : 4.0f;
     }
 };
 
@@ -496,6 +527,47 @@ struct RenderEffectGaussianBlur : RenderEffect
     }
 };
 
+struct RenderEffectMotionBlur : RenderEffect
+{
+    float distance;
+    float angle;
+    uint8_t quality;
+
+    // computes the transformed blur offset and quality-based sample count
+    bool update(const Matrix& transform, Point& offset, int& samples)
+    {
+        valid = false;
+
+        // transform the local blur vector, without translating it.
+        auto radian = tvg::deg2rad(angle);
+        auto vx = distance * cosf(radian);
+        auto vy = distance * sinf(radian);
+        offset = {transform.e11 * vx + transform.e12 * vy, transform.e21 * vx + transform.e22 * vy};
+
+        // avoid spurious one-pixel expansion at exact cardinal angles.
+        if (fabsf(offset.x) < 0.001f) offset.x = 0.0f;
+        if (fabsf(offset.y) < 0.001f) offset.y = 0.0f;
+        auto length = std::max(fabsf(offset.x), fabsf(offset.y));
+        if (tvg::zero(length)) return false;
+
+        // confirm the samples count; Uniform midpoint samples, including the original position.
+        auto density = 0.25f + quality * 0.0075f;
+        samples = 2 * int(std::min(128.0f, ceilf(length * density * 0.5f))) + 1;
+        valid = true;
+        return true;
+    }
+
+    static RenderEffectMotionBlur* gen(va_list& args)
+    {
+        auto inst = new RenderEffectMotionBlur;
+        inst->distance = std::max(0.0f, float(va_arg(args, double)));
+        inst->angle = fmod((float)va_arg(args, double), 180.0f);
+        inst->quality = std::min(va_arg(args, int), 100);
+        inst->type = SceneEffect::MotionBlur;
+        return inst;
+    }
+};
+
 struct RenderEffectDropShadow : RenderEffect
 {
     uint8_t color[4];  //rgba
@@ -503,6 +575,19 @@ struct RenderEffectDropShadow : RenderEffect
     float distance;
     float sigma;
     uint8_t quality;   //0 ~ 100  (optional)
+
+    bool update(const Matrix& transform, Point& offset)
+    {
+        valid = (color[3] != 0);
+        if (!valid) return false;
+
+        // Transform the offset as a direction, without translation.
+        const auto radian = tvg::deg2rad(90.0f - angle);
+        const auto x = distance * cosf(radian);
+        const auto y = -distance * sinf(radian);
+        offset = {transform.e11 * x + transform.e12 * y, transform.e21 * x + transform.e22 * y};
+        return true;
+    }
 
     static RenderEffectDropShadow* gen(va_list& args)
     {
@@ -633,6 +718,8 @@ public:
     //partial rendering
     virtual void damage(RenderData rd, const RenderRegion& region) = 0;
     virtual bool partial(bool disable) = 0;
+    virtual uint32_t dirtyRegions() const = 0;
+    virtual Result dirtyRegions(Region* regions, uint32_t cnt) const = 0;
 };
 
 static inline bool MASK_REGION_MERGING(MaskMethod method)
@@ -660,6 +747,8 @@ static inline bool MASK_REGION_MERGING(MaskMethod method)
 static inline uint8_t CHANNEL_SIZE(ColorSpace cs)
 {
     switch(cs) {
+        case ColorSpace::XBGR8888:
+        case ColorSpace::XRGB8888:
         case ColorSpace::ABGR8888:
         case ColorSpace::ABGR8888S:
         case ColorSpace::ARGB8888:

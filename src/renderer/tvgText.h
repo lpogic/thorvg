@@ -103,8 +103,7 @@ struct TextImpl : Text
 
     RenderRegion bounds()
     {
-        if (!load()) return {};
-        return to<ShapeImpl>(shape)->bounds();
+        return PAINT(shape)->bounds();
     }
 
     bool render(RenderMethod* renderer, TVG_UNUSED CompositionFlag flag)
@@ -133,17 +132,16 @@ struct TextImpl : Text
         return Result::Success;
     }
 
-    Result metrics(const char* ch, GlyphMetrics& metrics)
+    Result metrics(const char* ch, GlyphMetrics& metrics, const char** next)
     {
         if (!loader || fm.fontSize <= 0.0f) return Result::InsufficientCondition;
-        if (ch && loader->metrics(fm, ch, metrics)) return Result::Success;
+        if (ch && loader->metrics(fm, ch, metrics, next)) return Result::Success;
         return Result::InvalidArguments;
     }
 
     bool skip(RenderUpdateFlag flag)
     {
-        if (flag == RenderUpdateFlag::None) return true;
-        return false;
+        return (flag == RenderUpdateFlag::None);
     }
 
     void wrapping(TextWrap mode)
@@ -154,10 +152,14 @@ struct TextImpl : Text
         impl.mark(RenderUpdateFlag::Path);
     }
 
+    uint32_t length()
+    {
+        return load() ? fm.length : 0;
+    }
+
     uint32_t lines()
     {
-        if (load()) return fm.lines;
-        return 0;
+        return load() ? fm.lines : 0;
     }
 
     void layout(float w, float h)
@@ -188,11 +190,13 @@ struct TextImpl : Text
             if (fill->type() == Type::LinearGradient) {
                 LINEAR(fill)->p1 *= scale;
                 LINEAR(fill)->p2 *= scale;
-            } else {
+            } else if (fill->type() == Type::RadialGradient) {
                 RADIAL(fill)->center *= scale;
                 RADIAL(fill)->r *= scale;
                 RADIAL(fill)->focal *= scale;
                 RADIAL(fill)->fr *= scale;
+            } else if (fill->type() == Type::ConicGradient) {
+                CONIC(fill)->center *= scale;
             }
         }
 
@@ -202,10 +206,10 @@ struct TextImpl : Text
         return true;
     }
 
-    bool intersects(const RenderRegion& region)
+    bool intersects(const RenderRegion& region, TVG_UNUSED bool visibleOnly)
     {
         if (!load()) return false;
-        return to<ShapeImpl>(shape)->intersects(region);
+        return to<ShapeImpl>(shape)->intersects(region, false);
     }
 
     bool bounds(Point* pt4, const Matrix& m, bool obb)
@@ -243,6 +247,21 @@ struct TextImpl : Text
     AccessorIterator* iterator()
     {
         return nullptr;
+    }
+
+    static Result load(const char* name, const char* data, uint32_t size, const char* mimeType, Ownership owner) noexcept
+    {
+        if (!name || (size == 0 && data)) return Result::InvalidArguments;
+
+        // unload font
+        if (!data) {
+            if (LoaderMgr::retrieve(LoaderMgr::font(name))) return Result::Success;
+            return Result::InsufficientCondition;
+        }
+
+        LoaderOps ops = {Type::Text, owner};
+        if (!LoaderMgr::loader(name, data, size, mimeType, ops)) return Result::NonSupport;
+        return Result::Success;
     }
 
     Result measure(const char* text, int method, float widthLimit, int indexLimit, float* width, int* index)

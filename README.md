@@ -1,9 +1,9 @@
-[![LFX Health Score](https://insights.linuxfoundation.org/api/badge/health-score?project=thorvg)](https://insights.linuxfoundation.org/project/thorvg)
+[![LFX Active Contributors](https://insights.linuxfoundation.org/api/badge/active-contributors?project=thorvg&repos=https://github.com/thorvg/thorvg)](https://insights.linuxfoundation.org/project/thorvg/repository/thorvg_thorvg)
 [![CodeFactor](https://www.codefactor.io/repository/github/thorvg/thorvg/badge)](https://www.codefactor.io/repository/github/thorvg/thorvg)
-![BinarySize](https://img.shields.io/badge/Size->150kb-black)
+![BinarySize](https://img.shields.io/badge/Size->155kb-black)
 [![License](https://img.shields.io/badge/licence-MIT-green.svg?style=flat)](LICENSE)
 [![Wikipedia](https://img.shields.io/badge/Wikipedia-000000?style=flat&logo=wikipedia&logoColor=white)](https://en.wikipedia.org/wiki/Thor_Vector_Graphics)
-[![DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/thorvg/thorvg)
+[![DeepWiki](https://img.shields.io/badge/DeepWiki-Doc-blue)](https://deepwiki.com/thorvg/thorvg)
 [![Discord](https://img.shields.io/badge/Community-5865f2?style=flat&logo=discord&logoColor=white)](https://discord.gg/n25xj6J6HM)
 [![OpenCollective](https://img.shields.io/badge/OpenCollective-84B5FC?style=flat&logo=opencollective&logoColor=white)](https://opencollective.com/thorvg)
 <br>
@@ -20,10 +20,13 @@
 [![Fedora](https://img.shields.io/fedora/v/thorvg?color=orange)](https://src.fedoraproject.org/rpms/thorvg)
 [![MSYS2](https://img.shields.io/badge/msys2-Latest-orange)](https://packages.msys2.org/packages/mingw-w64-x86_64-thorvg?repo=mingw64)
 [![Nimble](https://img.shields.io/badge/nimble-Latest-FFE953?color=orange)](https://nimble.directory/pkg/thorvg)
-[![DUB](https://img.shields.io/badge/dub-latest-orange)](https://code.dlang.org/packages/bindbc-thorvg)
-[![Homebrew](https://img.shields.io/badge/homebrew-latest-orange)](https://formulae.brew.sh/formula/thorvg)
+[![DUB](https://img.shields.io/dub/v/bindbc-thorvg?color=orange)](https://code.dlang.org/packages/bindbc-thorvg)
+[![Homebrew](https://img.shields.io/homebrew/v/thorvg?color=orange)](https://formulae.brew.sh/formula/thorvg)
 [![npm](https://img.shields.io/npm/v/@thorvg/webcanvas?color=orange)](https://www.npmjs.com/package/@thorvg/webcanvas)
 [![PyPI version](https://img.shields.io/pypi/v/thorvg-python?color=orange)](https://pypi.org/project/thorvg-python/)
+[![Crates.io](https://img.shields.io/crates/v/thorvg?color=orange)](https://crates.io/crates/thorvg)
+[![Debian](https://img.shields.io/debian/v/libthorvg-dev/forky?color=orange)](https://packages.debian.org/forky/libthorvg-dev)
+[![Packagist](https://img.shields.io/badge/packagist-lastest-F28D1A?color=orange)](https://packagist.org/packages/php-io-extensions/thorvg)
 <br>
 
 # ThorVG
@@ -32,19 +35,19 @@
   <img width="550" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/logo/animated_brand.svg">
 </p>
 
-**Thor Vector Graphics** is a **production-ready** vector graphics engine designed for creating **interactive apps** and **creative tools**. It combines **high performance** with **lightweight efficiency**, as Thor embodies a dual meaning—_symbolizing both immense strength and lightning-fast agility_. Embracing the philosophy of _simplicity leads to reliability_, the ThorVG project provides **intuitive, user-friendly interfaces** while maintaining a **compact footprint** and **minimal overhead**. <br />
+**Thor Vector Graphics** is a **production-ready** vector graphics engine designed for creating **interactive apps** and **creative tools**. It combines **high performance** with **lightweight efficiency**, as Thor embodies a dual meaning—symbolizing both immense strength and lightning-fast agility. Embracing the philosophy of simplicity leads to reliability, the ThorVG project provides easy, **user-friendly interfaces** while maintaining a **compact footprint** and **minimal overhead**. <br />
 <br />
 The following primitives are supported by ThorVG: <br />
  
-- **Lines & Shapes**: rectangles, circles, and paths with coordinate control
-- **Filling**: solid colors, linear & radial gradients, and path clipping
+- **Lines & Shapes**: rectangles, circles, paths, and arbitrary vector geometry
+- **Filling**: solid colors / linear, radial, and conic gradients
 - **Stroking**: stroke width, joins, caps, dash patterns, and trimming
-- **Scene Management**: retainable scene graph and object transformations
-- **Composition**: various blending and masking
-- **Text**: unicode characters with horizontal multi-line text layout using scalable fonts (TTF/OTF)
-- **Images**: SVG, JPG, PNG, WebP, and raw bitmaps
-- **Effects**: blur, drop shadow, fill, tint, tritone and color replacement
-- **Animations**: Lottie
+- **Scene Management**: retained-mode scene graph and hierarchical transformations
+- **Composition**: W3C compositing and blending modes, masking, clipping, and nested scenes
+- **Text**: unicode, scalable TTF/OTF fonts, and multi-line text layout
+- **Images**: SVG, PNG, JPEG, WebP, and raw bitmaps
+- **Effects**: Gaussian & motion blur, drop shadow, tint, tritone, color replacement, and fill effects
+- **Animations**: Lottie and GIF playback and rendering
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_primitives.png">
@@ -57,7 +60,7 @@ The following primitives are supported by ThorVG: <br />
   <img width="750" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_structure.png">
 </p>
 
-The core library of ThorVG maintains a binary size of approximately **150KB**. This is significantly smaller compared to graphics engines designed primarily for desktop environments and offers the following advantages.<br />
+The ThorVG core library can be built with a binary size as small as approximately **155KB**. This is significantly smaller compared to graphics engines designed primarily for desktop environments and offers the following advantages.<br />
 
 - **Memory Efficiency**: Thanks to its low runtime memory usage, ThorVG operates stably even on low-spec systems.
 - **Fast Boot**: The library loads and initializes quickly, improving the overall startup speed of applications.
@@ -77,7 +80,11 @@ If your program includes the main renderer, you can seamlessly utilize ThorVG AP
 </p>
 
 ### CPU Rasterization
-ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG demonstrates **an average of ~1.8× faster performance** to a widely-used vector graphics engine across common vector rendering workloads. The advantage is particularly clear in geometry-heavy scenarios such as rectangles, strokes, rotations, and circle rendering.
+ThorVG is optimized for CPU-based rasterization, with a strong focus on vector rendering in environments where GPU resources are limited, unavailable, or intentionally avoided. In representative CPU benchmarks, ThorVG delivers **2.23× the performance** of Skia (geometric mean) across common vector rendering workloads. The advantage is particularly pronounced in geometry-heavy scenarios involving rectangles, strokes, transformations, and circles, with performance gains of up to 6.59×.
+
+#### SIMD Acceleration
+
+ThorVG provides native SIMD acceleration through **AVX2 (x86/x64)** and **NEON (ARM)**, further enhancing CPU rasterization performance across supported architectures. These optimizations accelerate key rendering operations, delivering an average performance improvement of approximately **30%** across a diverse set of rendering benchmarks. SIMD acceleration is integrated directly into ThorVG's software rendering pipeline, with scalar fallbacks ensuring compatibility across platforms without SIMD support.
 
 #### Performance Overview
 <p align="center">
@@ -87,9 +94,9 @@ ThorVG is optimized for CPU-based rasterization, with a strong focus on vector r
 #### Test Conditions
 - Tested with 5k semi-transparent primitives, including shapes, strokes, and images, using alpha blending.
 - Image filtering was performed using bilinear interpolation.
-- Test Platform: Apple M1 (macOS 15)
+- Test Platform: Apple M2 Max (macOS 26.1)
 - Render size: 2560 × 1440 (2K) for each test case
-- Versions: ThorVG v1.0.0, Skia v144
+- Versions: ThorVG v1.2, Skia v148
 
 <p align="center">
   <img width="800" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_stress.png">
@@ -113,10 +120,10 @@ The following figure illustrates the geometry changes and highlights the minimal
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_partial.png">
 </p>
 
-Please note that in highly dynamic content—such as fast-paced games or full-screen animations where nearly all objects change every frame—partial rendering provides little to no benefit and may even introduce minor overhead. In these scenarios, full-scene rendering is typically the better choice. For a practical showcase, visit [this page](https://hermet.github.io/partial-test/) demonstrating a performance comparison of partial rendering using ThorVG's software renderer.<br />
+Please note that in highly dynamic content—such as fast-paced games or full-screen animations where nearly all objects change every frame—partial rendering provides little to no benefit and may even introduce minor overhead. In these scenarios, full-scene rendering is typically the better choice. For a practical showcase, visit [this page](https://thorvg.github.io/thorvg.demo.partial-render/) demonstrating a performance comparison of partial rendering using ThorVG's software renderer.<br />
 
 ### Render Backends
-Today, ThorVG provides its own implementation of multiple render-backend engines, allowing you to choose the one that best suits your app and system preferences.
+Today, ThorVG provides its own implementation of multiple rendering backends, allowing you to choose the one that best suits your application and target platform.
 <br/>
 
 - CPU/SIMD (Software)
@@ -124,12 +131,26 @@ Today, ThorVG provides its own implementation of multiple render-backend engines
 - WebGL
 - WebGPU
 
-ThorVG is particularly ahead of the curve in the web ecosystem. WebGPU introduces next-generation graphics APIs comparable to Vulkan, offering access to compute shaders and low-overhead GPU control. This enables more aggressive optimization strategies and broader application potential. On top of this, ThorVG fully supports all of its vector rendering features within the WebGPU backend, ensuring a complete and consistent experience across platforms.
+#### High-Performance GPU Rendering
 
-Furthermore, by abstracting underlying hardware graphics APIs such as Metal, Vulkan, and DirectX, ThorVG guarantees seamless integration across a wide range of systems, regardless of the specific hardware accelerations available.
+ThorVG is optimized for GPU-accelerated vector rendering through its OpenGL backend, with a strong focus on efficient rendering across diverse graphics workloads. Across 14 OpenGL workloads, ThorVG delivered **1.59× Skia’s throughput** (geometric mean). The largest speedup was **2.25×** on the linear-gradient workload.
+
+<p align="center">
+  <img width="1900" height="auto" alt="image" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_gpu_performance.png">
+</p>
+
+> [!NOTE]
+> Benchmark results were obtained using [ThorVG's benchmark application](https://github.com/thorvg/thorvg.benchmark) on Apple M2 Max. Actual performance may vary depending on the hardware, operating system, graphics driver, and rendering workload.
+
+#### Next-Generation WebGPU Rendering
+
+ThorVG is particularly ahead of the curve in the web ecosystem. WebGPU introduces a next-generation graphics API comparable to Vulkan, providing low-overhead GPU access and modern graphics capabilities. This enables more aggressive optimization strategies while preserving feature parity with other ThorVG backends. All vector rendering features are fully supported on the WebGPU backend, ensuring a consistent rendering experience across platforms.
+
+By abstracting native graphics APIs such as Metal, Vulkan, and DirectX through WebGPU, ThorVG provides a single rendering interface that seamlessly scales across desktop, mobile, and web environments. This architecture allows applications to benefit from modern GPU capabilities without requiring platform-specific rendering code.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_webgpu.png">
+</p>
 
 ### Supported Platforms
 ThorVG is designed to be portable across a wide range of devices, including small IoT devices, embedded systems, mobile platforms, game consoles, desktop environments, and the web. It is actively under development, with continuous efforts to expand support for essential platforms as needed. Currently, the major supported platforms include:<br />
@@ -138,42 +159,31 @@ ThorVG is designed to be portable across a wide range of devices, including smal
   <img width="650" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_platforms.png">
 </p>
 
+</br>
+
 ## Contents
 - [ThorVG](#thorvg)
   - [Installation](#installation)
     - [Build and Install](#build-and-install)
+    - [Build Options](#build-options)
+    - [Build Optimization](#build-optimization)
     - [Build with Visual Studio](#build-with-visual-studio)
     - [Build with Xcode](#build-with-xcode)
   - [Quick Start](#quick-start)
   - [SVG](#svg)
   - [Lottie](#lottie)
   - [In Practice](#in-practice)
-    - [ArcBrush](#arcbrush)
-    - [Canva iOS](#canva-ios)
-    - [dotLottie](#dotlottie)
-    - [Espressif](#espressif)
-    - [Flux Audio](#flux-audio)
-    - [Godot](#godot)
-    - [LibreScoot](#librescoot)
-    - [Lottie Creator](#lottie-creator)
-    - [LVGL](#lvgl)
-    - [MetaModule](#metamodule)
-    - [Segger](#segger)
-    - [TinyPiXOS](#tinypixos)
-    - [Tizen](#tizen)
-  - [Interactive App](#interactive-app)
+  - [ThorVG Demo](#thorvg-demo)
   - [Examples](#examples)
     - [C++ Examples](#c-examples)
     - [Playground](#playground)
   - [Tools](#tools)
-    - [ThorVG Viewer](#thorvg-viewer)
+    - [ThorVG View](#thorvg-view)
     - [VS Code LiveView](#vs-code-liveview)
-    - [Lottie to GIF](#lottie-to-gif)
-    - [SVG to PNG](#svg-to-png)
+    - [CLI Tools](#cli-tools)
   - [Related Projects](#related-projects)
   - [API Bindings](#api-bindings)
   - [Documentation](#documentation)
-  - [References](#references) 
   - [Dependencies](#dependencies)
   - [Contributors](#contributors)
   - [Partners](#partners)
@@ -181,25 +191,54 @@ ThorVG is designed to be portable across a wide range of devices, including smal
   - [Communication](#communication)
 
 [](#contents)
+
 <br />
+
 ## Installation
-This section details the steps required to configure the environment for installing ThorVG.<br />
-<br />
+If your system already provides a suitable ThorVG package, you can skip the manual build.
+
 ### Build and Install
-ThorVG supports [meson](https://mesonbuild.com/) build system. Install [meson](http://mesonbuild.com/Getting-meson.html) and [ninja](https://ninja-build.org/) if you don't have them already.
+Install [Meson](https://mesonbuild.com/Getting-meson.html) and [Ninja](https://ninja-build.org/), then run these commands from the ThorVG root directory.
 
-Run meson to configure ThorVG in the thorvg root folder.
-```
+```sh
 meson setup builddir
-```
-Run ninja to build & install ThorVG:
-```
-ninja -C builddir install
+ninja -C builddir
 ```
 
-Regardless of the installation, all build results (symbols, executable) are generated in the builddir folder in thorvg. Some results such as examples won't be installed, you can check More examples section to see how to change it. <br/>
-​<br/>
-Note that some systems might include ThorVG package as a default component. In that case, you can skip this manual installation.</br>
+The library is built in `builddir/src`. To install the library and headers, run `ninja -C builddir install`.
+
+### Build Options
+Pass `-Doption=value` to `meson setup`. For an existing build, use `meson configure builddir -Doption=value` and rebuild with `ninja -C builddir`. Run `meson configure builddir` to inspect the current settings.
+
+List options accept comma-separated values. Each list replaces the default selection. For example, `-Dloaders=svg,lottie,ttf,png` adds PNG to the default loaders.
+
+| ThorVG option | Default | Description |
+| --- | --- | --- |
+| `engines` | `cpu` | Select the CPU rasterizer (`cpu`), OpenGL (`gl`), WebGPU (`wg`), or `all`. |
+| `loaders` | `svg,lottie,ttf` | Select `svg`, `png`, `jpg`, `lottie`, `ttf`, `otf`, `webp`, `gif`, or `all`. |
+| `savers` | None | Enable `gif`, `png`, or `all` for image export. |
+| `bindings` | None | Set `capi` to build the C API. |
+| `partial` | `true` | Enable partial rendering to redraw changed regions. |
+| `threads` | `true` | Build the task scheduler. Set the worker count at runtime with `tvg::Initializer::init()`. |
+| `simd` | `true` | Enable CPU vectorization where supported, including AVX2 on x86 and NEON on ARM. |
+| `extra` | `openmp` | Select `openmp`, `lottie_exp` for [Lottie expressions](#expressions), or `all` for both. Add `opengl_es` explicitly to use OpenGL ES with `gl`. |
+| `file` | `true` | Enable file I/O. Disable it when loading assets from memory only. |
+| `static` | `false` | Use bundled implementations for the selected PNG, JPEG, and WebP loaders. |
+| `allocator` | `false` | Route global memory allocation through the [ThorVG allocator](src/common/tvgAllocator.h). Leave disabled if the host defines its own operators. |
+| `log` | `false` | Enable diagnostic logging. |
+| `tests` | `false` | Build the unit tests. Run them with `meson test -C builddir`. |
+
+See [Dependencies](#dependencies) for the libraries required by each feature. To build without OpenMP, use `-Dextra=` or list only the other features you need.
+
+### Build Optimization
+Use [Meson’s built-in options](https://mesonbuild.com/Builtin-options.html) to tune the build for your application.
+
+| Meson option | Default | How to tune it |
+| --- | --- | --- |
+| `buildtype` | `debugoptimized` | Use `--buildtype=release` for an optimized build without debug information. |
+| `b_lto` | `false` | Use `-Db_lto=true` to enable link-time optimization (LTO) across source files. This can reduce binary size and improve performance, but increases link time. |
+| `debug` | `true` | Use `-Ddebug=false` to omit debug information while choosing the optimization level separately. |
+| `strip` | `false` | Use `-Dstrip=true` to strip symbols from installed binaries. |
 
 ### Build with Visual Studio
 If you want to create Visual Studio project files, use the command `--backend=vs`. The resulting solution file `thorvg.sln` will be located in the build folder.
@@ -213,9 +252,8 @@ If you want to create Xcode project files, use the command `--backend=xcode`. Th
 meson setup builddir --backend=xcode
 ```
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Quick Start
 ThorVG renders vector shapes to a given canvas buffer. The following is a quick start to show you how to use the essential APIs.
 
@@ -314,9 +352,9 @@ Lastly, terminate the engine after its usage:
 ```cpp
 tvg::Initializer::term();
 ```
-[Back to contents](#contents)
+
 <br />
-<br />
+
 ## SVG
 
 ThorVG facilitates [SVG Tiny Specification](https://www.w3.org/TR/SVGTiny12/) rendering via its dedicated SVG interpreter. Adhering to the SVG Tiny Specification, the implementation maintains a lightweight profile, rendering it particularly advantageous for embedded systems. While ThorVG comprehensively adheres to [most of the SVG Tiny specs](https://github.com/thorvg/thorvg/wiki/SVG-Support), certain features remain unsupported within the current framework. These include:</br>
@@ -345,170 +383,160 @@ The result is:
   <img width="300" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_tiger.png">
 </p>
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Lottie
 
-ThorVG supports the most powerful [Lottie Animation features](https://github.com/thorvg/thorvg/wiki/Lottie-Support). Lottie is an industry standard, JSON-based vector animation file format that enables seamless distribution of animations on any platform, akin to shipping static assets. These files are compact and compatible with various devices, scaling up or down without pixelation. With Lottie, you can easily create, edit, test, collaborate, and distribute animations in a user-friendly manner. For more information, please visit [Lottie Animation Community](https://lottie.github.io/)' website. <br />
-<br />
-ThorVG offers great flexibility in building its binary. Besides serving as a general graphics engine, it can be configured as a compact Lottie animation playback library with specific build options:
+ThorVG supports a wide range of [Lottie animation features](https://github.com/thorvg/thorvg/wiki/Lottie-Support). Lottie is an industry-standard, JSON-based vector animation format that enables animations to be distributed seamlessly across platforms, much like static assets. Lottie files are compact, compatible with a wide range of devices, and can be scaled without pixelation. The format also makes it easy to create, edit, test, collaborate on, and distribute animations. For more information, visit the [Lottie Animation Community](https://lottie.github.io/) website.
 
-```
-$meson setup builddir -Dloaders="lottie"
-```
-
-Alternatively, to support additional bitmap image formats:
-
-```
-$meson setup builddir -Dloaders="lottie, png, jpg, webp"
-```
-
-Please note that ThorVG supports Lottie Expressions by default. Lottie Expressions are small JavaScript code snippets that can be applied to animated properties in your Lottie animations, evaluating to a single value. This is an advanced feature in the Lottie specification and may impact binary size and performance, especially when targeting small devices such as MCUs. If this feature is not essential for your requirements, you can disable it using the `extra` build option in ThorVG:
-
-```
-$meson setup builddir -Dloaders="lottie" -Dextra=""
-```
-
-The following code snippet demonstrates how to use ThorVG to play a Lottie animation.
-
-```cpp
-auto animation = tvg::Animation::gen();     //generate an animation
-auto picture = animation->picture()         //acquire a picture which associated with the animation.
-picture->load("lottie.json");               //load a Lottie file
-auto duration = animation->duration();      //figure out the animation duration time in seconds.
-canvas->add(picture);                       //add the picture to the canvas
-```
-First, an animation and a picture are generated. The Lottie file (lottie.json) is loaded into the picture, and then the picture is added to the canvas. The animation frames are controlled using the animation object to play the Lottie animation. Also you might want to know the animation duration time to run your animation loop.
-```cpp
-animation->frame(animation->totalFrame() * progress);  //Set a current animation frame to display
-canvas->update(animation->picture());                  //Update the picture to be redrawn.
-```
-Let's suppose the progress variable determines the position of the animation, ranging from 0 to 1 based on the total duration time of the animation. Adjusting the progress value allows you to control the animation at the desired position. Afterwards, the canvas is updated to redraw the picture with the updated animation frame.<br />
-<br />
 <p align="center">
   <img width="600" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_lottie.gif">
 </p>
 
-Please check out the [ThorVG Test App](https://thorvg-perf-test.vercel.app/) to see the performance of various Lottie animations powered by ThorVG. If you're working on the frontend, you can also download the ThorVG npm package [here](https://www.npmjs.com/package/@thorvg/lottie-player).</br>
+Please check out the [ThorVG Test](https://thorvg-perf-test.vercel.app/) to explore the performance of various Lottie animations powered by ThorVG. For frontend developement, you can also install [ThorVG Lottie Player npm package](https://www.npmjs.com/package/@thorvg/lottie-player).
 
-[Back to contents](#contents)
-<br />
-<br />
-## In Practice
-### ArcBrush
-[ArcBrush](https://arcbrush.com/) is a free, node-based image editor built for creators who value speed, flexibility, and full creative control. It leverages ThorVG for high-performance SVG rasterization in production.
+### Basic Usage
+Lottie is enabled by default. For a compact player, select only the Lottie loader and add any image or font [loaders](#build-options) your animations require.
+
+```sh
+meson setup builddir -Dloaders=lottie
+```
+
+Use `all` to include every standard loader.
+
+```sh
+meson setup builddir -Dloaders=all
+```
+
+The following example demonstrates how to play a Lottie animation with ThorVG:
+
+```cpp
+auto animation = tvg::Animation::gen();     //generate an animation
+auto picture = animation->picture();        //acquire a picture which associated with the animation.
+picture->load("lottie.json");               //load a Lottie file
+auto duration = animation->duration();      //figure out the animation duration time in seconds.
+canvas->add(picture);                       //add the picture to the canvas
+```
+First, create an animation and retrieve its associated picture. Load the Lottie file (lottie.json) into the picture, and then add the picture to the canvas. Use the animation object to control the frames during playback. You can also retrieve the animation duration when implementing the playback loop.
+```cpp
+animation->frame(animation->totalFrame() * progress);  //Set a current animation frame to display
+```
+The progress variable represents the animation position, ranging from 0 to 1 over its total duration. Adjust it to display the animation at the desired position, and then update the canvas to redraw the corresponding frame.
+
+### Expressions
+
+ThorVG supports Lottie Expressions, enabling small JavaScript snippets to dynamically control animated properties. This unlocks advanced capabilities such as interactivity, dynamic theming, and context-aware animation behavior. However, expressions are not currently part of the official Lottie specification and may increase binary size or affect performance, especially on resource-constrained devices. To enable expressions while keeping OpenMP, include both in the `extra` option.
+
+```sh
+meson setup builddir -Dloaders=lottie -Dextra=openmp,lottie_exp
+```
 
 <p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_arcbrush.jpg">
+  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_expressions.gif">
+</p>
+
+<br />
+
+## In Practice
+
+### Blender
+[Blender](https://www.blender.org/) is an open-source 3D creation suite that integrates ThorVG to import and render SVG assets in its user interface.
+
+<p align="center">
+  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_blender.png">
+</p>
+
+### Camtasia
+[Camtasia](https://www.techsmith.com/camtasia/) adopted ThorVG for Lottie rendering, enabling customizable animations and dynamic color adjustments.
+
+<p align="center">
+  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_camtasia.png">
 </p>
 
 ### Canva iOS
-[Canva](https://www.canva.com) is a popular visual communication platform known for its intuitive interface and rich design resources. Its iOS app switched from a previous Lottie engine to ThorVG, achieving about 80% faster rendering and 70% lower peak memory usage.
+[Canva](https://www.canva.com) adopted ThorVG for Lottie rendering on iOS, delivering up to 80% faster rendering and 70% lower peak memory usage.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_canvaios.png">
 </p>
 
-### dotLottie
-[dotLottie](https://dotlottie.io/) is an open-source format that bundles multiple Lottie animations with assets like images and fonts, supporting interactivity and state machines. Using ZIP compression (.lottie), it enables efficient distribution, and its player runs on ThorVG for rendering.
-
-<p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_dotlottie.png">
-</p>
-
 ### Espressif
-[Espressif Systems](https://www.espressif.com/en) provides ThorVG as an official component in its ESP-IDF, simplifying integration into projects. This enables developers to easily use ThorVG’s rendering on IoT devices powered by ESP32 and ESP32-P4.
+[Espressif Systems](https://www.espressif.com/en) provides ThorVG as an official ESP-IDF component for ESP32 and ESP32-P4 vector graphics.
 
 <p align="center">
-  <img width="600" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_espressif.png">
-</p>
-
-### Flux Audio
-[Flux Audio](https://www.flux.audio/) is a high-performance audio company focused on premium sound. ThorVG powers its UI with fast, scalable vector rendering, demonstrating its flexibility in modern audio platforms.
-
-<p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_flux.jpg">
+  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_espressif.png">
 </p>
 
 ### Godot
-ThorVG is integrated into the [Godot](https://www.godotengine.org) game engine to enable high-quality vector-based UI and assets. Godot is a modern open-source engine that provides a full toolset for efficient game development.
+[Godot](https://www.godotengine.org) integrates ThorVG to enable high-quality vector-based UI and assets in its open-source game engine.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_godot.png">
 </p>
 
-### LibreScoot
-[LibreScoot](https://librescoot.org/en/) is an open-source embedded mobility platform for the unu Scooter Pro electric scooter. ThorVG powers GPU-free Lottie boot animation rendering on its embedded Linux dashboard system running on i.MX6 hardware.
-
-<p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_librescoot.png">
-</p>
-
 ### Lottie Creator
-
-[Lottie Creator](https://creator.lottiefiles.com/) enables lightweight, customizable, and interactive animations for web, apps, and social, enhanced by AI-based Motion Copilot. ThorVG powers its Canvas engine, delivering fast and scalable vector rendering across platforms.
+[Lottie Creator](https://creator.lottiefiles.com/) leverages ThorVG to power its Canvas engine with fast, scalable vector rendering for interactive animations.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_creator.png">
 </p>
 
 ### LVGL
-[LVGL](https://lvgl.io/) is an open-source graphics library for embedded systems with limited resources, offering lightweight and customizable GUI support for microcontrollers and IoT devices. ThorVG serves as its vector drawing primitives library.
+[LVGL](https://lvgl.io/) is an open-source graphics library leveraging ThorVG as its vector drawing primitives library for embedded systems.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_lvgl.png">
 </p>
 
-### MetaModule
-ThorVG is used as a lightweight vector rasterization backend in [MetaModule](https://4mscompany.com/metamodule) firmware, an embedded modular synthesizer environment, enabling efficient UI rendering under real-time constraints.
-
-<p align="center">
-  <img width="400" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_metamodule.png">
-</p>
-
-
-### Segger
-[SEGGER](https://www.segger.com/) Microcontroller provides tools for embedded system development, including RTOS, middleware, and debugging solutions. It adopts ThorVG as a GPU driver to enable high-performance vector rendering for GUI applications.
-
-<p align="center">
-  <img width="650" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_segger.png">
-</p>
-
-### TinyPiXOS
-[TinyPiXOS](https://www.tinypixos.com/en/) is a lightweight, open-source Linux OS with a custom C/C++ graphics stack replacing X11/Wayland. ThorVG handles core GUI rendering, delivering efficient performance and high visual quality in constrained environments.
-
-<p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_tinypixos.png">
-</p>
-
 ### Tizen
-ThorVG is integrated into the [Tizen](https://www.tizen.org) platform as its vector graphics engine, powering NUI’s vector graphics backend for rendering primitives and scalable content like SVG and Lottie animations.
+[Tizen](https://www.tizen.org), an open-source platform integrating ThorVG as its vector graphics backend for rendering primitives, SVG, and Lottie animations.
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_tizen.png">
 </p>
-</br>
 
-Would you like us to showcase your project with ThorVG? Feel free to [open an issue](https://github.com/thorvg/thorvg/issues) or submit a pull request!
+Discover more projects in our [Showcase](https://www.thorvg.org/showcase). Using ThorVG in your project? Feel free to contact us at thorvg@thorvg.org to get featured!
 
-[Back to contents](#contents)
 <br />
-<br />
-## Interactive App
-Check out [Thor Janitor](https://github.com/thorvg/thorvg.janitor), an interactive demo game fully rendered using ThorVG. It renders tens of thousands of objects in real-time with effects like DropShadow and Blur, running stably at 120+ FPS!
+
+## ThorVG Demo
+### Thor Janitor
+[Thor Janitor](https://github.com/thorvg/thorvg.janitor), an interactive demo game fully rendered using ThorVG. It renders tens of thousands of objects in real-time with effects like DropShadow and Blur, running stably at 120+ FPS! [Give it a try!](https://thorvg-janitor.vercel.app/)
 
 <p align="center">
   <img width="700" height="auto" src="https://github.com/user-attachments/assets/8a4bd16a-bb72-4b41-b007-eadc2220d1eb"/>
 </p>
 
+### Thor Note
+[Thor Note](https://github.com/thorvg/thorvg.note) is is a native text editor powered by ThorVG. It puts ThorVG’s text rendering to work in an everyday editing workflow, keeping text crisp and readable as you type. See it in action with live Markdown styling, animated emoji, and instant layout and theme switching. [Give it a try!](https://thorvg.github.io/thorvg.note/)
+
 <p align="center">
-  <strong><a href="https://youtu.be/jdnnzmtHy9k">Watch the full video!</a></strong>
+  <img width="700" height="auto" alt="thorvg-demo-smooth" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_thornote.gif" />
 </p>
 
-[Back to contents](#contents)
+### Thor Pirates
+Check out [Thor Pirates](https://github.com/thorvg/thorvg.demo.pirates). Every visual is rendered as real-time vector graphics, featuring physics-based cannon battles, dynamic water, ship debris, and interactive environmental effects. The entire game was built with AI-generated code using [Codex](https://chatgpt.com/codex/?utm_source=google&utm_medium=paid_search&c_id=24184441561&c_agid=203310201807&c_crid=822144559839&c_kwid=kwd-111182835&c_ims=&c_pms=9197166&c_nw=g&c_dvc=c&gad_source=1&gad_campaignid=24184441561&gbraid=0AAAAA-I0E5f01DRDjTP8rQ_p9rY5vklen&gclid=Cj0KCQjw5bjVBhCiARIsAJzMVnQf5XBIme-UebEIZUoYXOpv0NfPBbLdpAymExeO3H3gMSpog_nohNYaAl4sEALw_wcB), showcasing how naturally ThorVG’s retained structural APIs work with AI. [Give it a try!](https://thorvg-pirates.vercel.app/)
+
+<p align="center">
+  <img width="700" height="auto" alt="thorvg" src="https://github.com/user-attachments/assets/cda8e26e-acbc-44fb-9b16-4c50b3b991f6" />
+</p>
+
+### Thor UI
+A lightweight UI toolkit tech demo powered entirely by ThorVG, featuring scalable UI components, GPU-accelerated rendering, and smooth animations. Thor UI demonstrates responsive, high-performance interfaces for embedded, desktop, and web applications with minimal overhead. [Give it a try!](https://thorvg.github.io/thorvg.demo.ui/)
+
+<p align="center">
+  <img width="700" height="auto" alt="thorvg-demo-smooth" src="https://github.com/user-attachments/assets/f2fdc242-4c4b-4301-a3bc-3157a51cafc8" />
+</p>
+
+### Thor FX
+Check out [Thor FX](https://github.com/thorvg/thorvg.demo.fx). A collection of real-time visual effects powered entirely by ThorVG. Thor FX uses 2D vector shapes and procedural animation to bring flames, fireworks, lightning, and flowing water to life, with blur and glow adding depth to the scenes.
+
+<p align="center">
+  <img width="700" alt="Thor VFX real-time vector effects demo" src="https://raw.githubusercontent.com/thorvg/thorvg.site/main/readme/example_vfx.gif" />
+</p>
+
 <br />
-<br />
+
 ## Examples
 
 ### C++ Examples
@@ -517,107 +545,43 @@ A wide range of native sample codes is available in the [thorvg.example](https:/
 ### Playground
 The [ThorVG Playground](https://www.thorvg.org/playground) is an interactive web-based environment where you can explore various graphic features and instantly see the results in real time.
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Tools
-### ThorVG Viewer
-ThorVG provides a resource verification tool for the ThorVG engine. The [ThorVG viewer](https://thorvg.github.io/thorvg.viewer/) enables instant rendering directly in the web browser using the ThorVG WebAssembly binary, allowing real-time editing of vector elements. It does not upload your resources to any external server and supports exporting to formats such as GIF, ensuring that designer copyrights remain protected.</br>
+### ThorVG View
+
+[ThorVG view](https://thorvg.github.io/thorvg.view/) is an interactive web tool for testing and validating vector and motion graphics assets with ThorVG. It provides a quick way to verify how standard formats such as SVG and Lottie are parsed, rendered, and animated by the engine. <br />
+<br />
+Powered by ThorVG WebAssembly, assets are rendered directly in the browser with no server-side processing, making it useful for compatibility testing, visual inspection, debugging, and experimenting with asset behavior in real time.
+</br>
 
 <p align="center">
-  <img width="700" height="auto" src="https://github.com/thorvg/thorvg/assets/3711518/edadcc5e-3bbf-489d-a9a1-9570079c7d55"/>
+  <img width="1000" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_thorvgview.gif"/>
 </p>
 
 ### VS Code LiveView
-A [Visual Studio Code extension](https://marketplace.visualstudio.com/items?itemName=thorvg.thorvg-liveview) that integrates ThorVG Viewer for previewing Lottie animations and SVG files directly inside the editor.
+A [Visual Studio Code extension](https://marketplace.visualstudio.com/items?itemName=thorvg.thorvg-liveview) that integrates ThorVG View for previewing Lottie animations and SVG files directly inside the editor.
 </br>
 
 <p align="center">
   <img width="1000" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/example_vscode.gif"/>
 </p>
 
-### Lottie to GIF
-ThorVG provides an executable `tvg-lottie2gif` converter that generates a GIF file from a Lottie file.
+### CLI Tools
+[CLI Tools](https://github.com/thorvg/thorvg.cli-tools/) provides lightweight command-line tools, including **svg2png** for converting SVG files to PNG images and **lottie2gif** for converting Lottie animations to animated GIFs.
 
-To use the `tvg-lottie2gif`, you must turn on this feature in the build option:
-```
-meson setup builddir -Dtools=lottie2gif -Dsavers=gif
-```
-To use the 'tvg-lottie2gif' converter, you need to provide the 'Lottie files' parameter. This parameter can be a file name with the '.json' extension or a directory name. It also accepts multiple files or directories separated by spaces. If a directory is specified, the converter will search for files with the '.json' extension within that directory and all its subdirectories.<br />
 <br />
-Optionally, you can specify the image resolution in the 'WxH' format, with two numbers separated by an 'x' sign, following the '-r' flag.<br />
-<br />
-Both flags, if provided, are applied to all of the `.json` files.
 
-The usage examples of the `tvg-lottie2gif`:
-```
-Usage:
-    tvg-lottie2gif [Lottie file] or [Lottie folder] [-r resolution] [-f fps] [-b background color]
-
-Flags:
-    -r set the output image resolution.
-    -f specifies the frames per second (fps) for the generated animation.
-    -b specifies the base background color (RGB in hex). If not specified, the background color will follow the original content.
-
-Examples:
-    $ tvg-lottie2gif input.json
-    $ tvg-lottie2gif input.json -f 30
-    $ tvg-lottie2gif input.json -r 600x600 -f 30
-    $ tvg-lottie2gif lottiefolder
-    $ tvg-lottie2gif lottiefolder -r 600x600
-    $ tvg-lottie2gif lottiefolder -r 600x600 -f 30 -b fa7410
-```
-
-### SVG to PNG
-ThorVG provides an executable `tvg-svg2png` converter that generates a PNG file from an SVG file.
-
-To use the `tvg-svg2png`, you must turn on this feature in the build option:
-```
-meson setup builddir -Dtools=svg2png
-```
-To use the 'tvg-svg2png' converter, you need to provide the 'SVG files' parameter. This parameter can be a file name with the '.svg' extension or a directory name. It also accepts multiple files or directories separated by spaces. If a directory is specified, the converter will search for files with the '.svg' extension within that directory and all its subdirectories.<br />
-<br />
-Optionally, you can specify the image resolution in the 'WxH' format, with two numbers separated by an 'x' sign, following the '-r' flag.<br />
-<br />
-The background color can be set with the `-b` flag. The `bgColor` parameter should be passed as a three-bytes hexadecimal value in the `ffffff` format. The default background is transparent.<br />
-<br />
-Both flags, if provided, are applied to all of the `.svg` files.
-
-The usage examples of the `tvg-svg2png`:
-```
-Usage:
-    tvg-svg2png [SVG files] [-r resolution] [-b bgColor]
-
-Flags:
-    -r set the output image resolution.
-    -b set the output image background color.
-
-Examples:
-    $ tvg-svg2png input.svg
-    $ tvg-svg2png input.svg -r 200x200
-    $ tvg-svg2png input.svg -r 200x200 -b ff00ff
-    $ tvg-svg2png input1.svg input2.svg -r 200x200 -b ff00ff
-    $ tvg-svg2png . -r 200x200
-```
-
-[Back to contents](#contents)
-<br />
-<br />
 ## Related Projects
 ThorVG is designed to be portable and extensible across various platforms. The following projects integrate ThorVG into specific environments or tools: </br >
 
 * [ThorVG Android](https://github.com/thorvg/thorvg.android) – Kotlin-based ThorVG support for Android.
-* [ThorVG Example](https://github.com/thorvg/thorvg.example) – An example set demonstrates how to use ThorVG's APIs.
 * [ThorVG Flutter](https://github.com/thorvg/thorvg.flutter) - A Flutter plugin for using ThorVG on Android and iOS.
-* [ThorVG Janitor](https://github.com/thorvg/thorvg.janitor) - A demo game showcasing ThorVG’s real-time rendering features.
 * [ThorVG Swift](https://github.com/thorvg/thorvg.swift) - Swift bindings for rendering vector graphics with ThorVG.
+* [ThorVG Toolkit](https://github.com/thorvg/thorvg.toolkit) - A lightweight toolkit for ThorVG app development.
 * [ThorVG Unity](https://github.com/thorvg/thorvg.unity) – ThorVG integration for Unity using C#.
-* [ThorVG Viewer](https://github.com/thorvg/thorvg.viewer) - A browser-based viewer for ThorVG using WebAssembly.
-* [ThorVG VS Code](https://github.com/thorvg/thorvg.vscode) - ThorVG VS Code Extensions.
 * [ThorVG Web](https://github.com/thorvg/thorvg.web) - WebAssembly-based integration of ThorVG for web apps.
 
-[Back to contents](#contents)
-<br />
 <br />
 
 ## API Bindings
@@ -627,92 +591,76 @@ To enable CAPI binding, you need to activate this feature in the build options:
 ```
 meson setup builddir -Dbindings="capi"
 ```
-[Back to contents](#contents)
+
 <br />
-<br />
+
 ## Documentation
 The ThorVG API documentation is available at [thorvg.org/apis](https://www.thorvg.org/apis), and can also be found directly in this repository via the [C++ API](https://github.com/thorvg/thorvg/blob/main/inc/thorvg.h) and [C API](https://github.com/thorvg/thorvg/blob/main/src/bindings/capi/thorvg_capi.h). 
 
 For comprehensive and well-structured technical information, please visit the [DeepWiki](https://deepwiki.com/thorvg/thorvg), which offers in-depth guidance on ThorVG's architecture, features, and usage.
 
-[Back to contents](#contents)
 <br />
-<br />
-## References
-- [Universal Motion Graphics across All Platforms: Unleashing Creativity with ThorVG](https://youtu.be/qhHMycRPQ9M?si=RXAag3Fxm8R7W_I0)
-- [Canva Enhances iOS Lottie Rendering: 80% Faster and 70% More Efficient with ThorVG](https://lottiefiles.com/blog/working-with-lottie-animations/canva-enhances-ios-rendering-faster-and-efficient-with-thorvg)
 
-[Back to contents](#contents)
-<br />
-<br />
 ## Dependencies
 ThorVG provides flexible image loading capabilities, supporting both static and external loaders. This design ensures that even in environments lacking external libraries, users can rely on built-in static loaders for core functionality. At its core, the ThorVG library is fully self-contained and operates without mandatory external dependencies. However, several optional feature extensions are available, each with its own set of dependencies.
 
 The following outlines the dependencies for these optional features:
 
-* **GL Engine**: [OpenGL 3.3](https://www.khronos.org/opengl/), [OpenGL ES 3.0](https://www.khronos.org/opengles/), or a browser with [WebGL2](https://www.khronos.org/webgl/) support.
-* **WG Engine**: [webgpu-native v0.27](https://github.com/gfx-rs/wgpu-native) or a browser with [WebGPU](https://www.w3.org/TR/webgpu/) support.
-* **PNG Loader** (external): [libpng](https://github.com/pnggroup/libpng)
-* **JPEG Loader** (external): [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)
-* **WebP Loader** (external): [libwebp](https://developers.google.com/speed/webp/download)
+* **CPU**: [OpenMP 2.0](https://www.openmp.org/) (optional)
+* **GL/WebGL**: [OpenGL 3.3](https://www.khronos.org/opengl/), [OpenGL ES 3.0](https://www.khronos.org/opengles/), or a browser with [WebGL2](https://www.khronos.org/webgl/) support.
+* **WebGPU**: [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native) or a browser with [WebGPU](https://www.w3.org/TR/webgpu/) support.
+* **PNG** (external): [libpng](https://github.com/pnggroup/libpng)
+* **JPEG** (external): [libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo)
+* **WebP** (external): [libwebp](https://developers.google.com/speed/webp/download)
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Contributors
 ThorVG stands as a purely open-source initiative. We are grateful to the individuals, organizations, and companies that have contributed to the development of the ThorVG project. The dedicated efforts of the individuals and entities listed below have enabled ThorVG to reach its current state.
 
-* [Individuals](https://github.com/thorvg/thorvg/blob/main/CONTRIBUTORS.md)
-* [Godot](https://godotengine.org/)
-* [LVGL](https://lvgl.io/)
-* [Canva Pty Ltd](https://www.canva.com/)
+* [Contributor List](https://github.com/thorvg/thorvg/blob/main/CONTRIBUTORS.md)
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Partners
-Partners engage in strategic collaboration with ThorVG, working together to shape the future of scalable, high-performance vector graphics. We acknowledge organizations that have supported ThorVG’s journey through development, integration, collaboration, and community involvement.
-
+Corporate partners collaborate with ThorVG through development, integration, and strategic initiatives that help advance the project.
+<br />
 <p align="center", href="https://www.lottiefiles.com">
   <a href="https://www.lottiefiles.com">
   <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles">
   </a>
 </p>
-
+We also recognize previous partners whose contributions have played an important role in ThorVG’s growth.
+<br />
+<br />
 <p align="center", href="https://wwww.samsung.com">
   <a href="https://www.samsung.com">
-  <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_samsung.jpg"  alt="Samsung">
+  <img width="180" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_samsung.jpg"  alt="Samsung">
   </a>
 </p>
 
+We welcome opportunities for commercial integration, technical support, performance optimization, and custom development. For partnership opportunities, commercial support, or business inquiries, please contact us at **thorvg@thorvg.org**.
+
 <br />
 
-If you’re interested in partnering with ThorVG, we’d love to hear from you. Please reach out at thorvg@thorvg.org
-
-[Back to contents](#contents)
-<br />
-<br />
 ## Sponsors
-We sincerely thank our sponsors and supporters who help drive the continuous evolution of ThorVG. Your support is more than a contribution — it is an investment in a high-performance, accessible graphics engine built for real-world production.
+We sincerely thank all organizations that have supported ThorVG throughout its journey. Their generous contributions have played an important role in shaping ThorVG into a high-performance, accessible graphics engine built for real-world production.
 <br/>
 <br/>
-<p align="center", href="https://www.lottiefiles.com">
-  <a href="https://www.lottiefiles.com">
-  <img width="250" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles">
-  </a>
+<p align="center">
+  <a href="https://www.lottiefiles.com"><img width="225" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/partner_lottiefiles.jpg"  alt="LottieFiles"></a>
+  <a href="https://paragraphic.design/"><img width="225" height="auto" src="https://github.com/thorvg/thorvg.site/blob/main/readme/sponsor_paragraphic.png"  alt="Paragraphic"></a>
 </p>
 <br/>
-ThorVG is designed to remain open, accessible, and community-driven. To help ensure long-term sustainability and faster technical iteration, we provide additional support channels for our corporate and professional sponsors.
+ThorVG is committed to remaining open, accessible, and community-driven. Sponsorship plays a vital role in sustaining its long-term development, accelerating technical innovation, and expanding its ecosystem. All sponsorship funds are managed transparently and dedicated to advancing the project. Your support is always welcome and greatly appreciated through any of the following channels:
 <br/>
 <br/>
 
 * [GitHub Sponsors](https://github.com/sponsors/thorvg)
 * [Open Collective](https://opencollective.com/thorvg)
+* [Contact us](https://www.thorvg.org/contact-us)
 
-[Back to contents](#contents)
 <br />
-<br />
+
 ## Communication
-For real-time conversations and discussions, please join us on [Discord](https://discord.gg/n25xj6J6HM)
-
-[Back to contents](#contents)
+For real-time conversations and discussions, join us on [Discord](https://discord.gg/n25xj6J6HM)

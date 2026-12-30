@@ -1,13 +1,17 @@
 source_file = [
+   'tvgAllocator.h',
    'tvgArray.h',
    'tvgCommon.h',
    'tvgColor.h',
    'tvgCompressor.h',
    'tvgInlist.h',
+   'tvgInterpolator.h',
    'tvgLock.h',
+   'tvgMap.h',
    'tvgMath.h',
    'tvgStr.h',
-   'tvgColor.cpp',
+   'tvgAllocator.cpp',
+   'tvgArray.cpp',
    'tvgCompressor.cpp',
    'tvgMath.cpp',
    'tvgStr.cpp'

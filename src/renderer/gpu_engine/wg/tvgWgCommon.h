@@ -23,11 +23,14 @@
 #ifndef _TVG_WG_COMMON_H_
 #define _TVG_WG_COMMON_H_
 
+#include <webgpu/webgpu.h>
 #include "tvgGpuCommon.h"
 #include "tvgWgBindGroups.h"
 
-struct WgContext {
+struct WgContext
+{
     WGPUInstance instance{};
+    WGPUAdapter adapter{};
     WGPUDevice device{};
     WGPUQueue queue{};
     WGPUTextureFormat format = WGPUTextureFormat_BGRA8Unorm;
@@ -38,7 +41,7 @@ struct WgContext {
     WGPUSampler samplerLinearClamp;
     WgBindGroupLayouts layouts;
 
-    void initialize(WGPUInstance instance, WGPUDevice device);
+    void initialize(const WgCanvas::Context& ctx);
     void release();
     
     // create common objects
@@ -57,7 +60,8 @@ struct WgContext {
 
     // create buffer objects (return true, if buffer handle was changed)
     bool allocateBufferUniform(WGPUBuffer& buffer, const void* data, uint64_t size);
-    bool allocateBufferVertex(WGPUBuffer& buffer, const float* data, uint64_t size);
+    bool allocateBufferUniform(WGPUBuffer& buffer, const void* data, uint64_t capacity, uint64_t size);
+    bool allocateBufferVertex(WGPUBuffer& buffer, const void* data, uint64_t size);
     bool allocateBufferIndex(WGPUBuffer& buffer, const uint32_t* data, uint64_t size);
 
     // release buffer objects

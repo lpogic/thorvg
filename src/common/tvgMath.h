@@ -43,7 +43,7 @@ namespace tvg
 /************************************************************************/
 
 float atan2(float y, float x);
-float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32_t ptsCnt);
+float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32_t ptsCnt, bool accuracy = false);
 
 static inline float atan(const Point& pt)
 {
@@ -80,6 +80,12 @@ static inline constexpr const T& clamp(const T& v, const T& min, const T& max)
     if (v < min) return min;
     else if (v > max) return max;
     return v;
+}
+
+template<typename T = uint8_t>
+static inline T remap255(float val)
+{
+    return static_cast<T>(nearbyintf(val * 255.0f));
 }
 
 /************************************************************************/
@@ -385,20 +391,12 @@ enum class Orientation
     CounterClockwise,
 };
 
-
 static inline Orientation orientation(const Point& p1, const Point& p2, const Point& p3)
 {
     auto val = cross(p2 - p1, p3 - p1);
     if (zero(val)) return Orientation::Linear;
     else return val > 0 ? Orientation::Clockwise : Orientation::CounterClockwise;
 }
-
-
-static inline void log(const Point& pt)
-{
-    TVGLOG("COMMON", "Point: [%f %f]", pt.x, pt.y);
-}
-
 
 static inline bool closed(const Point& lhs, const Point& rhs, float tolerance)
 {
@@ -407,6 +405,27 @@ static inline bool closed(const Point& lhs, const Point& rhs, float tolerance)
     return (dx * dx + dy * dy) < (tolerance * tolerance);
 }
 
+/************************************************************************/
+/* Point3 functions                                                     */
+/************************************************************************/
+
+struct Point3
+{
+    float x, y, z;
+};
+
+static inline Point3 operator+(const Point3& a, const Point3& b)
+{
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+static inline Point3 operator-(const Point3& a, const Point3& b)
+{
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+static inline Point3 operator*(const Point3& a, float t)
+{
+    return {a.x * t, a.y * t, a.z * t};
+}
 
 /************************************************************************/
 /* Line functions                                                       */
@@ -414,8 +433,7 @@ static inline bool closed(const Point& lhs, const Point& rhs, float tolerance)
 
 struct Line
 {
-    Point pt1;
-    Point pt2;
+    Point pt1, pt2;
 
     void split(float at, Line& left, Line& right) const;
     float length() const;
@@ -429,6 +447,11 @@ struct Line
 struct BBox
 {
     Point min, max;
+
+    bool inside(const Point& pt) const
+    {
+        return (pt.x >= min.x && pt.x <= max.x && pt.y >= min.y && pt.y <= max.y);
+    }
 
     void init()
     {
@@ -452,34 +475,136 @@ struct BBox
     }
 };
 
-
-static inline uint32_t arcSegmentsCnt(float arcAngle, float pixelRadius) 
-{
-    if (pixelRadius < FLOAT_EPSILON) return 2;
-    static constexpr auto PX_TOLERANCE = 0.25f;
-    // Sagitta-based formula Approximation: 1 - cos(θ/2) ≈ (θ/2)²/2, so θ ≈ 2 * sqrt(2 * s/r)
-    auto segmentAngle = 2.0f * sqrtf(2.0f * PX_TOLERANCE / pixelRadius);
-    return static_cast<uint32_t>(ceilf(fabsf(arcAngle) / segmentAngle)) + 1;
-}
-
-
 /************************************************************************/
 /* Bezier functions                                                     */
 /************************************************************************/
 
 struct Bezier
 {
-    Point start;
-    Point ctrl1;
-    Point ctrl2;
-    Point end;
+    struct Easing
+    {
+        static constexpr auto SAMPLE_CNT = 11;
+        static constexpr auto SAMPLE_STEP = 1.0f / (SAMPLE_CNT - 1);
+        float samples[SAMPLE_CNT];
+        Point a, b, c;
+        bool linear;
 
-    Bezier() {}
-    Bezier(const Point& p0, const Point& p1, const Point& p2, const Point& p3):
-        start(p0), ctrl1(p1), ctrl2(p2), end(p3) {}
-    // Constructor that approximates a quarter-circle segment of arc between 'start' and 'end' points 
+        Easing(const Point& p1, const Point& p2)
+        {
+            // prepare a curve in [0, 1]
+            linear = p1.x == p1.y && p2.x == p2.y;
+            if (linear) return;
+
+            a = Point{1.0f, 1.0f} - p2 * 3.0f + p1 * 3.0f;
+            b = p2 * 3.0f - p1 * 6.0f;
+            c = p1 * 3.0f;
+
+            for (auto i = 0; i < SAMPLE_CNT; ++i) {
+                auto t = i * SAMPLE_STEP;
+                samples[i] = cubic(t, a.x, b.x, c.x);
+            }
+        }
+
+        // evaluate x in [0, 1] on the increasing-x curve.
+        float map(float x) const
+        {
+            if (linear) return x;
+            auto t = solve(x);
+            return cubic(t, a.y, b.y, c.y);
+        }
+
+        float solve(float x) const
+        {
+            auto lo = 0.0f;
+            auto sample = samples + 1;
+            for (; sample != samples + SAMPLE_CNT - 1 && *sample <= x; ++sample) {
+                lo += SAMPLE_STEP;
+            }
+            auto t = lo + (x - sample[-1]) / (sample[0] - sample[-1]) * SAMPLE_STEP;
+            auto slope = 3.0f * a.x * t * t + 2.0f * b.x * t + c.x;
+            if (slope == 0.0f) return t;
+            if (slope >= 0.02f) {
+                for (auto i = 0; i < 4; ++i) {
+                    if (slope == 0.0f) break;
+                    auto error = cubic(t, a.x, b.x, c.x) - x;
+                    t -= error / slope;
+                    slope = 3.0f * a.x * t * t + 2.0f * b.x * t + c.x;
+                }
+                return t;
+            }
+
+            auto hi = lo + SAMPLE_STEP;
+            for (auto i = 0; i < 10; ++i) {
+                t = lo + (hi - lo) * 0.5f;
+                auto error = cubic(t, a.x, b.x, c.x) - x;
+                if (!(fabsf(error) > 1e-7f)) break;
+                if (error > 0.0f) hi = t;
+                else lo = t;
+            }
+            return t;
+        }
+
+        float cubic(float t, float a, float b, float c) const
+        {
+            return ((a * t + b) * t + c) * t;
+        }
+    };
+
+    Point start, ctrl1, ctrl2, end;
+
+    Bezier() = default;
+    Bezier(const Point& p0, const Point& p1, const Point& p2, const Point& p3) : start(p0), ctrl1(p1), ctrl2(p2), end(p3) {}
+
+    // Constructor that approximates a quarter-circle segment of arc between 'start' and 'end' points
     // using a cubic Bezier curve with a given 'radius'.
-    Bezier(const Point& start, const Point& end, float radius);
+    Bezier(const Point& st, const Point& ed, float radius)
+    {
+        // Calculate the angle between the start and end points
+        auto angle = tvg::atan(ed - st);
+
+        // Calculate the control points of the cubic bezier curve
+        auto c = radius * PATH_KAPPA;  // c = radius * (4/3) * tan(pi/8)
+
+        start = {st.x, st.y};
+        ctrl1 = {st.x + radius * cos(angle), st.y + radius * sin(angle)};
+        ctrl2 = {ed.x - c * cos(angle), ed.y - c * sin(angle)};
+        end = {ed.x, ed.y};
+    }
+
+    float angle(float t) const
+    {
+        if (t < 0 || t > 1) return 0;
+        return rad2deg(tvg::atan(tangent(t)));
+    }
+
+    Bezier operator*(const Matrix& m)
+    {
+        return Bezier{start * m, ctrl1 * m, ctrl2 * m, end * m};
+    }
+
+    Point tangent(float t) const
+    {
+        // derivate
+        // p'(t) = 3 * (-(1-2t+t^2) * p0 + (1 - 4 * t + 3 * t^2) * p1 + (2 * t - 3 *
+        // t^2) * p2 + t^2 * p3)
+        auto mt = 1.0f - t;
+        auto d = t * t;
+        auto a = -mt * mt;
+        auto b = 1.0f - 4.0f * t + 3.0f * d;
+        auto c = 2.0f * t - 3.0f * d;
+        return (a * start + b * ctrl1 + c * ctrl2 + d * end) * 3.0f;
+    }
+
+    Point at(float t) const
+    {
+        auto it = 1.0f - t;
+        auto a = start * it + ctrl1 * t;
+        auto b = ctrl1 * it + ctrl2 * t;
+        auto c = ctrl2 * it + end * t;
+        a = a * it + b * t;
+        b = b * it + c * t;
+        return a * it + b * t;
+    }
 
     void split(float t, Bezier& left);
     void split(Bezier& left, Bezier& right) const;
@@ -488,12 +613,8 @@ struct Bezier
     float lengthApprox() const;
     float at(float at, float length) const;
     float atApprox(float at, float length) const;
-    Point at(float t) const;
-    float angle(float t) const;
     bool flatten(float tolerance) const;
     uint32_t segments(float scale = 1.0f) const;
-
-    Bezier operator*(const Matrix& m);
 
     static void bounds(BBox& box, const Point& start, const Point& ctrl1, const Point& ctrl2, const Point& end);
 };
@@ -508,8 +629,15 @@ static inline T lerp(const T &start, const T &end, float t)
     return static_cast<T>(start + (end - start) * t);
 }
 
-uint8_t lerp(const uint8_t &start, const uint8_t &end, float t);
+static inline uint8_t lerp(const uint8_t& start, const uint8_t& end, float t)
+{
+    return static_cast<uint8_t>(clamp(static_cast<int>(start + (end - start) * t), 0, 255));
+}
 
+static inline Fill::ColorStop lerp(const Fill::ColorStop& from, const Fill::ColorStop& to, float t)
+{
+    return {lerp(from.offset, to.offset, t), lerp(from.r, to.r, t), lerp(from.g, to.g, t), lerp(from.b, to.b, t), lerp(from.a, to.a, t)};
+}
 }
 
 #endif  //_TVG_MATH_H_

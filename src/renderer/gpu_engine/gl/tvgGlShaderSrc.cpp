@@ -24,6 +24,34 @@
 
 #define TVG_COMPOSE_SHADER(shader) #shader
 
+const char* STR_LINEAR_GRADIENT_BLOCK =
+    "layout(std140) uniform GradientInfo {\n"
+    "    vec4 nStops;\n"
+    "    vec2 gradStartPos;\n"
+    "    vec2 gradEndPos;\n"
+    "    vec4 stopPoints[4];\n"
+    "    vec4 stopColors[16];\n"
+    "    mat3 invTransform;\n"
+    "} uGradientInfo;\n";
+
+const char* STR_RADIAL_GRADIENT_BLOCK =
+    "layout(std140) uniform GradientInfo {\n"
+    "    vec4 nStops;\n"
+    "    vec4 centerPos;\n"
+    "    vec2 radius;\n"
+    "    vec4 stopPoints[4];\n"
+    "    vec4 stopColors[16];\n"
+    "    mat3 invTransform;\n"
+    "} uGradientInfo;\n";
+
+const char* STR_CONIC_GRADIENT_BLOCK =
+    "layout(std140) uniform GradientInfo {\n"
+    "    vec4 nStops;\n"
+    "    vec4 stopPoints[4];\n"
+    "    vec4 stopColors[16];\n"
+    "    mat3 invTransform;\n"
+    "} uGradientInfo;\n";
+
 const char* COLOR_VERT_SHADER = TVG_COMPOSE_SHADER(
     uniform float uDepth;                                           \n
     uniform mat3 uViewMatrix;                                       \n
@@ -48,32 +76,25 @@ const char* COLOR_FRAG_SHADER = TVG_COMPOSE_SHADER(
         FragColor = vec4(uColor.rgb * uColor.a, uColor.a);   \n
     }                                                        \n);
 
-const char* GRADIENT_VERT_SHADER = TVG_COMPOSE_SHADER(
-    uniform float uDepth;                                                           \n
-    uniform mat3 uViewMatrix;                                                       \n
-    layout(location = 0) in vec2 aLocation;                                         \n
-    out vec2 vPos;                                                                  \n
-    layout(std140) uniform TransformInfo {                                          \n
-        mat3 invTransform;                                                          \n
-    } uTransformInfo;                                                               \n
-                                                                                    \n
-    void main()                                                                     \n
-    {                                                                               \n
-        vec3 glPos = uViewMatrix * vec3(aLocation, 1.0);                            \n
-        gl_Position = vec4(glPos.xy, uDepth, 1.0);                                  \n
-        vec3 pos =  uTransformInfo.invTransform * vec3(aLocation, 1.0);             \n
-        vPos = pos.xy;                                                              \n
-    }                                                                               \n
+const char* STR_GRADIENT_VERT_BODY = TVG_COMPOSE_SHADER(
+    uniform float uDepth;                                             \n
+    uniform mat3 uViewMatrix;                                         \n
+    layout(location = 0) in vec2 aLocation;                           \n
+    out vec2 vPos;                                                    \n
+    void main()                                                       \n
+    {                                                                 \n
+        vec3 glPos = uViewMatrix * vec3(aLocation, 1.0);               \n
+        gl_Position = vec4(glPos.xy, uDepth, 1.0);                     \n
+        vec3 pos = uGradientInfo.invTransform * vec3(aLocation, 1.0);  \n
+        vPos = pos.xy;                                                \n
+    }                                                                 \n
 );
 
-
-//See: GlRenderer::initShaders()
 const char* STR_GRADIENT_FRAG_COMMON_VARIABLES = TVG_COMPOSE_SHADER(
     const int MAX_STOP_COUNT = 16;                                                                          \n
     in vec2 vPos;                                                                                           \n
 );
 
-//See: GlRenderer::initShaders()
 const char* STR_GRADIENT_FRAG_COMMON_FUNCTIONS = TVG_COMPOSE_SHADER(
     float gradientStep(float edge0, float edge1, float x)                                                   \n
     {                                                                                                       \n
@@ -164,29 +185,16 @@ const char* STR_GRADIENT_FRAG_COMMON_FUNCTIONS = TVG_COMPOSE_SHADER(
     }                                                                                                       \n
 );
 
-//See: GlRenderer::initShaders()
-const char* STR_LINEAR_GRADIENT_VARIABLES = TVG_COMPOSE_SHADER(
-    layout(std140) uniform GradientInfo {                                                                   \n
-        vec4  nStops;                                                                                       \n
-        vec2  gradStartPos;                                                                                 \n
-        vec2  gradEndPos;                                                                                   \n
-        vec4  stopPoints[MAX_STOP_COUNT / 4];                                                               \n
-        vec4  stopColors[MAX_STOP_COUNT];                                                                   \n
-    } uGradientInfo;                                                                                        \n
-);
-
-//See: GlRenderer::initShaders()
-const char* STR_LINEAR_GRADIENT_MAIN = TVG_COMPOSE_SHADER(
+const char* STR_GRADIENT_MAIN = TVG_COMPOSE_SHADER(
     out vec4 FragColor;                                                                                     \n
     void main()                                                                                             \n
     {                                                                                                       \n
-        FragColor = linearGradientColor(vPos);                                                              \n
+        FragColor = gradientColor(vPos);                                                                    \n
     }                                                                                                       \n
 );
 
-//See: GlRenderer::initShaders()
 const char* STR_LINEAR_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
-    vec4 linearGradientColor(vec2 pos)                                                                      \n
+    vec4 gradientColor(vec2 pos)                                                                            \n
     {                                                                                                       \n
         vec2 st = uGradientInfo.gradStartPos;                                                               \n
         vec2 ed = uGradientInfo.gradEndPos;                                                                 \n
@@ -198,29 +206,7 @@ const char* STR_LINEAR_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
     }                                                                                                       \n
 );
 
-//See: GlRenderer::initShaders()
-const char* STR_RADIAL_GRADIENT_VARIABLES = TVG_COMPOSE_SHADER(
-    layout(std140) uniform GradientInfo {                                                                   \n
-        vec4  nStops;                                                                                       \n
-        vec4  centerPos;                                                                                    \n
-        vec2  radius;                                                                                       \n
-        vec4  stopPoints[MAX_STOP_COUNT / 4];                                                               \n
-        vec4  stopColors[MAX_STOP_COUNT];                                                                   \n
-    } uGradientInfo ;                                                                                       \n
-);
-
-//See: GlRenderer::initShaders()
-const char* STR_RADIAL_GRADIENT_MAIN = TVG_COMPOSE_SHADER(
-    out vec4 FragColor;                                                                                     \n
-                                                                                                            \n
-    void main()                                                                                             \n
-    {                                                                                                       \n
-        FragColor = radialGradientColor(vPos);                                                              \n
-    }                                                                                                       \n
-);
-
 // TODO: Precompute radial_matrix, f, r1n, inv_r1, d_radius_sign, is_focal_on_circle, is_well_behaved, is_swapped in CPU as a uniform
-//See: GlRenderer::initShaders()
 const char* STR_RADIAL_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
     mat3 radial_matrix(vec2 p0, vec2 p1)                                                                    \n
     {                                                                                                       \n
@@ -301,7 +287,7 @@ const char* STR_RADIAL_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
         }                                                                                                   \n
     }                                                                                                       \n
                                                                                                             \n
-    vec4 radialGradientColor(vec2 pos)                                                                      \n
+    vec4 gradientColor(vec2 pos)                                                                            \n
     {                                                                                                       \n
         vec2 res = compute_radial_t(uGradientInfo.centerPos.xy,                                             \n
                                     uGradientInfo.radius.x,                                                 \n
@@ -316,48 +302,54 @@ const char* STR_RADIAL_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
     }                                                                                                       \n
 );
 
+const char* STR_CONIC_GRADIENT_FUNCTIONS = TVG_COMPOSE_SHADER(
+    vec4 gradientColor(vec2 pos)                                                                            \n
+    {                                                                                                       \n
+        float width = fwidth(pos.y);                                                                        \n
+        vec4 color;                                                                                         \n
+        if (pos.x >= 0.0 && abs(pos.y) < 0.5 * width) {                                                     \n
+            int count = int(uGradientInfo.nStops[0]);                                                       \n
+            float coverage = pos.y / width + 0.5;                                                           \n
+            // Seam coverage averages premultiplied colors, unlike gradient interpolation.
+            vec4 first = uGradientInfo.stopColors[0];                                                       \n
+            vec4 last = uGradientInfo.stopColors[count - 1];                                                \n
+            return mix(vec4(last.rgb * last.a, last.a), vec4(first.rgb * first.a, first.a), coverage);      \n
+        } else {                                                                                            \n
+            const float INV_TWO_PI = 0.15915494309189535;                                                   \n
+            float t = fract(atan(pos.y, pos.x) * INV_TWO_PI);                                               \n
+            color = gradient(t, 0.0, 1.0);                                                                  \n
+        }                                                                                                   \n
+        return vec4(color.rgb * color.a, color.a);                                                          \n
+    }                                                                                                       \n
+);
+
 const char* IMAGE_VERT_SHADER = TVG_COMPOSE_SHADER(
     uniform float uDepth;                                                                   \n
     uniform mat3 uViewMatrix;                                                               \n
     layout (location = 0) in vec2 aLocation;                                                \n
     layout (location = 1) in vec2 aUV;                                                      \n
+    layout (location = 2) in float aOpacity;                                                \n
     out vec2 vUV;                                                                           \n
+    flat out float vOpacity;                                                                \n
                                                                                             \n
     void main()                                                                             \n
     {                                                                                       \n
         vUV = aUV;                                                                          \n
+        vOpacity = aOpacity;                                                                \n
         vec3 pos = uViewMatrix * vec3(aLocation, 1.0);                                     \n
         gl_Position = vec4(pos.xy, uDepth, 1.0);                                            \n
     }                                                                                       \n
 );
 
 const char* IMAGE_FRAG_SHADER = TVG_COMPOSE_SHADER(
-    layout(std140) uniform ColorInfo {                                                      \n
-        int format;                                                                         \n
-        int flipY;                                                                          \n
-        int opacity;                                                                        \n
-        int dummy;                                                                          \n
-    } uColorInfo;                                                                           \n
     uniform sampler2D uTexture;                                                             \n
     in vec2 vUV;                                                                            \n
+    flat in float vOpacity;                                                                 \n
     out vec4 FragColor;                                                                     \n
                                                                                             \n
     void main()                                                                             \n
     {                                                                                       \n
-        vec2 uv = vUV;                                                                      \n
-        if (uColorInfo.flipY == 1) { uv.y = 1.0 - uv.y; }                                   \n
-        vec4 color = texture(uTexture, uv);                                                 \n
-        vec4 result;                                                                        \n
-        if (uColorInfo.format == 0) { /* FMT_ABGR8888 */                                    \n
-            result = color;                                                                 \n
-        } else if (uColorInfo.format == 1) { /* FMT_ARGB8888 */                             \n
-            result = color.bgra;                                                            \n
-        } else if (uColorInfo.format == 2) { /* FMT_ABGR8888S */                            \n
-            result = vec4(color.rgb * color.a, color.a);                                    \n
-        } else if (uColorInfo.format == 3) { /* FMT_ARGB8888S */                            \n
-            result = vec4(color.bgr * color.a, color.a);                                    \n
-        }                                                                                   \n
-        FragColor = result * float(uColorInfo.opacity) / 255.0;                             \n
+        FragColor = texture(uTexture, vUV) * vOpacity / 255.0;                              \n
    }                                                                                        \n
 );
 
@@ -586,8 +578,6 @@ const char* BLIT_FRAG_SHADER = TVG_COMPOSE_SHADER(
 // SW parity map for blend sources:
 // - Solid shape: SW calls blender(srcPremul, dst) directly.
 //   Keep premultiplied source and bypass postProcess.
-// - Gradient shape: SW first does src-over (opBlendPreNormal), then blender(tmp, dst).
-//   Build equivalent tmp in getFragData() by pre-mixing with dst, then bypass postProcess.
 // - Image/Scene: SW uses blender(unpremul(src), dst), then interpolates by src alpha/opacity.
 //   Keep unpremultiplied source + postProcess mix for these headers.
 const char* BLEND_SHAPE_SOLID_FRAG_HEADER = R"(
@@ -618,7 +608,9 @@ void getFragData() {
 vec4 postProcess(vec4 R) { return R; }
 )";
 
-const char* BLEND_SHAPE_LINEAR_FRAG_HEADER = R"(
+// Gradients use W3C blending on straight colors, followed by source-over compositing.
+// Da = 1 makes the shared blend functions return B(Cb, Cs) without backdrop weighting.
+const char* BLEND_SHAPE_GRADIENT_FRAG_HEADER = R"(
 layout(std140) uniform BlendRegion {
     vec4 region;
 } uBlendRegion;
@@ -628,58 +620,26 @@ uniform sampler2D uDstTexture;
 out vec4 FragColor;
 
 vec3 One = vec3(1.0, 1.0, 1.0);
-struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
+struct FragData { vec3 Sc; vec3 Dc; float Da; };
 FragData d;
+vec4 src, dst;
 
 void getFragData() {
-    vec4 colorSrc = linearGradientColor(vPos);
+    src = gradientColor(vPos);
     vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    vec4 colorDst = texture(uDstTexture, uv);
+    dst = texture(uDstTexture, uv);
 
-    d.Sc = colorSrc.rgb;
-    d.Sa = colorSrc.a;
-    d.So = 1.0;
-    d.Dc = colorDst.rgb;
-    d.Da = colorDst.a;
-    if (d.Sa > 0.0) { d.Sc = d.Sc / d.Sa; }
-    float srcOpacity = d.Sa * d.So;
-    d.Sc = mix(d.Dc, d.Sc, srcOpacity);
-    d.Sa = mix(d.Da, 1.0, srcOpacity);
+    d.Sc = src.rgb;
+    d.Dc = dst.rgb;
+    if (src.a > 0.0) d.Sc /= src.a;
+    if (dst.a > 0.0) d.Dc /= dst.a;
+    d.Da = 1.0;
 }
 
-vec4 postProcess(vec4 R) { return R; }
-)";
-
-const char* BLEND_SHAPE_RADIAL_FRAG_HEADER = R"(
-layout(std140) uniform BlendRegion {
-    vec4 region;
-} uBlendRegion;
-
-uniform sampler2D uDstTexture;
-
-out vec4 FragColor;
-
-vec3 One = vec3(1.0, 1.0, 1.0);
-struct FragData { vec3 Sc; float Sa; float So; vec3 Dc; float Da; };
-FragData d;
-
-void getFragData() {
-    vec4 colorSrc = radialGradientColor(vPos);
-    vec2 uv = (gl_FragCoord.xy - uBlendRegion.region.xy) / uBlendRegion.region.zw;
-    vec4 colorDst = texture(uDstTexture, uv);
-
-    d.Sc = colorSrc.rgb;
-    d.Sa = colorSrc.a;
-    d.So = 1.0;
-    d.Dc = colorDst.rgb;
-    d.Da = colorDst.a;
-    if (d.Sa > 0.0) { d.Sc = d.Sc / d.Sa; }
-    float srcOpacity = d.Sa * d.So;
-    d.Sc = mix(d.Dc, d.Sc, srcOpacity);
-    d.Sa = mix(d.Da, 1.0, srcOpacity);
+vec4 postProcess(vec4 R) {
+    return vec4(src.rgb * (1.0 - dst.a) + R.rgb * src.a * dst.a + dst.rgb * (1.0 - src.a),
+                src.a + dst.a * (1.0 - src.a));
 }
-
-vec4 postProcess(vec4 R) { return R; }
 )";
 
 // GL keeps a viewport-sized dst copy, so src/dst can share vUV.
@@ -716,10 +676,7 @@ vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
 
 const char* BLEND_SCENE_FRAG_HEADER = R"(
 layout(std140) uniform ColorInfo {
-    int format;
-    int flipY;
-    int opacity;
-    int dummy;
+    ivec4 params;
 } uColorInfo;
 uniform sampler2D uSrcTexture;
 uniform sampler2D uDstTexture;
@@ -738,7 +695,7 @@ void getFragData() {
     // fill fragment data
     d.Sc = colorSrc.rgb;
     d.Sa = colorSrc.a;
-    d.So = float(uColorInfo.opacity) / 255.0;
+    d.So = float(uColorInfo.params.x) / 255.0;
     d.Dc = colorDst.rgb;
     d.Da = colorDst.a;
     if (d.Sa > 0.0) {d.Sc = d.Sc / d.Sa; }
@@ -781,10 +738,7 @@ vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
 
 const char* BLEND_SCENE_FRAG_HEADER = R"(
 layout(std140) uniform ColorInfo {
-    int format;
-    int flipY;
-    int opacity;
-    int dummy;
+    ivec4 params;
 } uColorInfo;
 
 layout(std140) uniform BlendRegion {
@@ -809,7 +763,7 @@ void getFragData() {
     // fill fragment data
     d.Sc = colorSrc.rgb;
     d.Sa = colorSrc.a;
-    d.So = float(uColorInfo.opacity) / 255.0;
+    d.So = float(uColorInfo.params.x) / 255.0;
     d.Dc = colorDst.rgb;
     d.Da = colorDst.a;
     if (d.Sa > 0.0) {d.Sc = d.Sc / d.Sa; }
@@ -819,12 +773,13 @@ vec4 postProcess(vec4 R) { return mix(vec4(d.Dc, d.Da), R, d.Sa * d.So); }
 )";
 #endif
 
+// Keep the target luminance when clipping to avoid cancellation at black and white.
 const char* BLEND_FRAG_LUM_HELPER = R"(
 const vec3 LUM_W = vec3(0.3, 0.59, 0.11);
 
 vec3 setLum(vec3 color, float l) {
     color += l - dot(color, LUM_W);
-    float ll = dot(color, LUM_W);
+    float ll = l;
     float n = min(color.r, min(color.g, color.b));
     float x = max(color.r, max(color.g, color.b));
 
@@ -840,30 +795,9 @@ float sat(vec3 color) {
 }
 
 vec3 setSat(vec3 color, float s) {
-    float rMin = step(color.r, color.g) * step(color.r, color.b);
-    float gMin = (1.0 - rMin) * step(color.g, color.r) * step(color.g, color.b);
-    vec3 minMask = vec3(rMin, gMin, 1.0 - rMin - gMin);
-
-    float bMax = step(color.r, color.b) * step(color.g, color.b);
-    float gMax = (1.0 - bMax) * step(color.r, color.g) * step(color.b, color.g);
-    vec3 maxMask = vec3(1.0 - bMax - gMax, gMax, bMax);
-    vec3 midMask = vec3(1.0) - minMask - maxMask;
-
-    float cMin = dot(color, minMask);
-    float cMid = dot(color, midMask);
-    float cMax = dot(color, maxMask);
-    float delta = cMax - cMin;
-    float deltaMask = sign(delta);
-    float scale = deltaMask * s / max(delta, 1e-6);
-
-    return maxMask * (s * deltaMask) + midMask * ((cMid - cMin) * scale);
-}
-)";
-
-const char* NORMAL_BLEND_FRAG = R"(
-void main()
-{
-    FragColor = texture(uSrcTexture, vUV);
+    float n = min(color.r, min(color.g, color.b));
+    float x = max(color.r, max(color.g, color.b));
+    return x > n ? (color - vec3(n)) * (s / (x - n)) : vec3(0.0);
 }
 )";
 
@@ -876,15 +810,6 @@ void main()
         Rc = d.Sc * min(One, d.Dc / d.Da);
         Rc = mix(d.Sc, Rc, d.Da);
     }
-    FragColor = postProcess(vec4(Rc, 1.0));
-}
-)";
-
-const char* SCREEN_BLEND_FRAG = R"(
-void main()
-{
-    getFragData();
-    vec3 Rc = d.Sc + d.Dc - d.Sc * d.Dc;
     FragColor = postProcess(vec4(Rc, 1.0));
 }
 )";
@@ -999,14 +924,6 @@ void main() {
 }
 )";
 
-const char* EXCLUSION_BLEND_FRAG = R"(
-void main() {
-    getFragData();
-    vec3 Rc = d.Sc + d.Dc - 2.0 * d.Sc * d.Dc;
-    FragColor = postProcess(vec4(Rc, 1.0));
-}
-)";
-
 const char* HUE_BLEND_FRAG = R"(
 void main()
 {
@@ -1066,14 +983,6 @@ void main() {
 }
 )";
 
-const char* ADD_BLEND_FRAG = R"(
-void main() {
-    getFragData();
-    vec3 Rc = min(One, d.Sc + d.Dc);
-    FragColor = postProcess(vec4(Rc, 1.0));
-}
-)";
-
 const char* EFFECT_VERTEX = R"(
 layout(location = 0) in vec2 aLocation;
 out vec2 vUV;
@@ -1091,7 +1000,7 @@ layout(std140) uniform Gaussian {
     float sigma;
     float scale;
     float extend;
-    float dummy0;
+    float quality;
 } uGaussian;
 
 layout(std140) uniform Viewport {
@@ -1113,17 +1022,24 @@ void main()
     float sigma = uGaussian.sigma * uGaussian.scale;
     float weightSum = 0.0;
     int radius = int(uGaussian.extend);
-    
-    for (int y = -radius; y <= radius; ++y) {
-        vec2 offset = vec2(0.0, float(y) * texelSize.y);
-        vec2 coord = vUV + offset;
-        float pixCoord = uViewport.vp.y - coord.y / texelSize.y;
-        float weight = pixCoord < uViewport.vp.w ? gaussian(float(y), sigma) : 0.0;
+    int quality = int(uGaussian.quality);
+    vec2 texelStep = vec2(0.0, texelSize.y);
+
+    // Clamp the kernel range once so edge pixels skip taps outside the valid viewport.
+    int first = max(-radius, int(ceil(uViewport.vp.y - gl_FragCoord.y)));
+    int last = min(radius, int(ceil(uViewport.vp.w - gl_FragCoord.y)) - 1);
+    int remainder = first % quality;
+    if (remainder < 0) remainder += quality;
+    if (remainder > 0) first += quality - remainder;
+    vec2 coord = vUV + texelStep * float(first);
+    vec2 sampleStep = texelStep * float(quality);
+    for (int y = first; y <= last; y += quality) {
+        float weight = gaussian(float(y), sigma);
         colorSum += texture(uSrcTexture, coord) * weight;
         weightSum += weight;
+        coord += sampleStep;
     }
-    
-    FragColor = colorSum / weightSum;
+    FragColor = weightSum > 0.0 ? colorSum / weightSum : texture(uSrcTexture, vUV);
 } 
 )";
 
@@ -1133,7 +1049,7 @@ layout(std140) uniform Gaussian {
     float sigma;
     float scale;
     float extend;
-    float dummy0;
+    float quality;
 } uGaussian;
 
 layout(std140) uniform Viewport {
@@ -1155,18 +1071,56 @@ void main()
     float sigma = uGaussian.sigma * uGaussian.scale;
     float weightSum = 0.0;
     int radius = int(uGaussian.extend);
-    
-    for (int y = -radius; y <= radius; ++y) {
-        vec2 offset = vec2(float(y) * texelSize.x, 0.0);
-        vec2 coord = vUV + offset;
-        float pixCoord = uViewport.vp.x + coord.x / texelSize.x;
-        float weight = pixCoord < uViewport.vp.z ? gaussian(float(y), sigma) : 0.0;
+    int quality = int(uGaussian.quality);
+    vec2 texelStep = vec2(texelSize.x, 0.0);
+
+    // Clamp the kernel range once so edge pixels skip taps outside the valid viewport.
+    int first = max(-radius, int(ceil(uViewport.vp.x - gl_FragCoord.x)));
+    int last = min(radius, int(ceil(uViewport.vp.z - gl_FragCoord.x)) - 1);
+    int remainder = first % quality;
+    if (remainder < 0) remainder += quality;
+    if (remainder > 0) first += quality - remainder;
+    vec2 coord = vUV + texelStep * float(first);
+    vec2 sampleStep = texelStep * float(quality);
+    for (int x = first; x <= last; x += quality) {
+        float weight = gaussian(float(x), sigma);
         colorSum += texture(uSrcTexture, coord) * weight;
         weightSum += weight;
+        coord += sampleStep;
     }
-    
-    FragColor = colorSum / weightSum;
+    FragColor = weightSum > 0.0 ? colorSum / weightSum : texture(uSrcTexture, vUV);
 } 
+)";
+
+const char* EFFECT_MOTIONBLUR = R"(
+uniform sampler2D uSrcTexture;
+layout(std140) uniform Params {
+    vec2 offset;
+    float samples;
+} uParams;
+
+layout(std140) uniform Viewport {
+    vec4 vp;
+} uViewport;
+
+out vec4 FragColor;
+
+void main()
+{
+    // The pooled texture can be larger than the compositing region.
+    // Clamp sampling coordinates to the region's outermost texel centers.
+    vec2 invTextureSize = 1.0 / vec2(textureSize(uSrcTexture, 0));
+    vec2 maxCoord = uViewport.vp.zw - vec2(0.5);
+    int samples = int(uParams.samples);
+    float invSamples = 1.0 / float(samples);
+    vec4 color = vec4(0.0);
+    for (int i = 0; i < samples; ++i) {
+        float t = (float(i) + 0.5) * invSamples - 0.5;
+        vec2 p = clamp(gl_FragCoord.xy + uParams.offset * t, vec2(0.5), maxCoord);
+        color += textureLod(uSrcTexture, p * invTextureSize, 0.0);
+    }
+    FragColor = color * invSamples;
+}
 )";
 
 const char* EFFECT_DROPSHADOW = R"(

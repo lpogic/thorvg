@@ -27,6 +27,9 @@
 #ifdef THORVG_LOTTIE_LOADER_SUPPORT
 #include <thorvg_lottie.h>
 #endif
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+#include <thorvg_media.h>
+#endif
 
 using namespace std;
 using namespace tvg;
@@ -110,6 +113,14 @@ TVG_API Tvg_Result tvg_wgcanvas_set_target(Tvg_Canvas canvas, void* device, void
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API Tvg_Result tvg_wgcanvas_set_target_with_context(Tvg_Canvas canvas, const Tvg_WgContext* context, void* target, uint32_t w, uint32_t h, Tvg_Colorspace cs, int type)
+{
+    if (canvas && context) {
+        auto ctx = reinterpret_cast<WgCanvas::Context*>(const_cast<Tvg_WgContext*>(context));
+        return (Tvg_Result) reinterpret_cast<WgCanvas*>(canvas)->target(*ctx, target, w, h, static_cast<ColorSpace>(cs), type);
+    }
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
 
 TVG_API Tvg_Result tvg_canvas_add(Tvg_Canvas canvas, Tvg_Paint paint)
 {
@@ -152,6 +163,17 @@ TVG_API Tvg_Result tvg_canvas_sync(Tvg_Canvas canvas)
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API uint32_t tvg_canvas_get_dirty_regions_cnt(Tvg_Canvas canvas)
+{
+    if (canvas) return reinterpret_cast<const Canvas*>(canvas)->dirtyRegions();
+    return 0;
+}
+
+TVG_API Tvg_Result tvg_canvas_get_dirty_regions(Tvg_Canvas canvas, Tvg_Region* regions, uint32_t cnt)
+{
+    if (canvas) return (Tvg_Result) reinterpret_cast<const Canvas*>(canvas)->dirtyRegions(reinterpret_cast<Region*>(regions), cnt);
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
 
 TVG_API Tvg_Result tvg_canvas_set_viewport(Tvg_Canvas canvas, int32_t x, int32_t y, int32_t w, int32_t h)
 {
@@ -200,6 +222,21 @@ TVG_API Tvg_Result tvg_paint_set_id(Tvg_Paint paint, uint32_t id)
 {
     if (paint) {
         reinterpret_cast<Paint*>(paint)->id = id;
+        return TVG_RESULT_SUCCESS;
+    }
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
+
+TVG_API void* tvg_paint_get_data(const Tvg_Paint paint)
+{
+    if (paint) return reinterpret_cast<const Paint*>(paint)->data;
+    return nullptr;
+}
+
+TVG_API Tvg_Result tvg_paint_set_data(Tvg_Paint paint, void* data)
+{
+    if (paint) {
+        reinterpret_cast<Paint*>(paint)->data = data;
         return TVG_RESULT_SUCCESS;
     }
     return TVG_RESULT_INVALID_ARGUMENT;
@@ -270,13 +307,16 @@ TVG_API Tvg_Paint tvg_paint_duplicate(Tvg_Paint paint)
     return nullptr;
 }
 
-
-TVG_API bool tvg_paint_intersects(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h)
+TVG_API TVG_DEPRECATED bool tvg_paint_intersects(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h)
 {
-    if (paint) return reinterpret_cast<Paint*>(paint)->intersects(x, y, w, h);
-    return false;
+    return tvg_paint_intersects_region(paint, x, y, w, h, false);
 }
 
+TVG_API bool tvg_paint_intersects_region(Tvg_Paint paint, int32_t x, int32_t y, int32_t w, int32_t h, bool visibleOnly)
+{
+    if (paint) return reinterpret_cast<Paint*>(paint)->intersects(x, y, w, h, visibleOnly);
+    return false;
+}
 
 TVG_API Tvg_Result tvg_paint_set_opacity(Tvg_Paint paint, uint8_t opacity)
 {
@@ -625,12 +665,17 @@ TVG_API Tvg_Result tvg_picture_load(Tvg_Paint picture, const char* path)
 }
 
 
-TVG_API Tvg_Result tvg_picture_load_raw(Tvg_Paint picture, const uint32_t *data, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool copy)
+TVG_API TVG_DEPRECATED Tvg_Result tvg_picture_load_raw(Tvg_Paint picture, const uint32_t *data, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool copy)
 {
     if (picture) return (Tvg_Result) reinterpret_cast<Picture*>(picture)->load(data, w, h, static_cast<ColorSpace>(cs), copy);
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API Tvg_Result tvg_picture_load_pixels(Tvg_Paint picture, const uint32_t* data, uint32_t stride, uint32_t w, uint32_t h, Tvg_Colorspace cs, bool user_owned)
+{
+    if (picture) return (Tvg_Result) reinterpret_cast<Picture*>(picture)->load(data, stride, w, h, static_cast<ColorSpace>(cs), user_owned);
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
 
 TVG_API Tvg_Result tvg_picture_load_data(Tvg_Paint picture, const char *data, uint32_t size, const char *mimetype, const char* rpath, bool copy)
 {
@@ -638,15 +683,14 @@ TVG_API Tvg_Result tvg_picture_load_data(Tvg_Paint picture, const char *data, ui
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
-
-TVG_API Tvg_Result tvg_picture_set_asset_resolver(Tvg_Paint picture, Tvg_Picture_Asset_Resolver resolver, void* data)
+TVG_API Tvg_Result tvg_picture_set_asset_resolver(Tvg_Paint picture, Tvg_Picture_Asset_Resolver resolver, void* data, bool fallback)
 {
-    if (picture) return (Tvg_Result) reinterpret_cast<Picture*>(picture)->resolver([resolver](Paint* paint, const char* src, void* data) -> bool {
+    if (!picture) return TVG_RESULT_INVALID_ARGUMENT;
+    if (!resolver) return (Tvg_Result) reinterpret_cast<Picture*>(picture)->resolver(nullptr, nullptr, fallback);
+    return (Tvg_Result) reinterpret_cast<Picture*>(picture)->resolver([resolver](Paint* paint, const char* src, void* data) -> bool {
         return resolver(reinterpret_cast<Tvg_Paint>(paint), src, data);
-    }, data);
-    return TVG_RESULT_INVALID_ARGUMENT;
+    }, data, fallback);
 }
-
 
 TVG_API Tvg_Result tvg_picture_set_size(Tvg_Paint picture, float w, float h)
 {
@@ -662,7 +706,7 @@ TVG_API Tvg_Result tvg_picture_get_size(const Tvg_Paint picture, float* w, float
 }
 
 
-TVG_API const Tvg_Paint tvg_picture_get_paint(Tvg_Paint picture, uint32_t id)
+TVG_API Tvg_Paint tvg_picture_get_paint(Tvg_Paint picture, uint32_t id)
 {
     if (picture) return (Tvg_Paint) reinterpret_cast<Picture*>(picture)->paint(id);
     return nullptr;
@@ -713,6 +757,12 @@ TVG_API Tvg_Gradient tvg_radial_gradient_new()
 }
 
 
+TVG_API Tvg_Gradient tvg_conic_gradient_new()
+{
+    return (Tvg_Gradient)ConicGradient::gen();
+}
+
+
 TVG_API Tvg_Gradient tvg_gradient_duplicate(Tvg_Gradient grad)
 {
     if (grad) return (Tvg_Gradient) reinterpret_cast<Fill*>(grad)->duplicate();
@@ -754,6 +804,20 @@ TVG_API Tvg_Result tvg_radial_gradient_set(Tvg_Gradient grad, float cx, float cy
 TVG_API Tvg_Result tvg_radial_gradient_get(Tvg_Gradient grad, float* cx, float* cy, float* r, float* fx, float* fy, float* fr)
 {
     if (grad) return (Tvg_Result) reinterpret_cast<RadialGradient*>(grad)->radial(cx, cy, r, fx, fy, fr);
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
+
+
+TVG_API Tvg_Result tvg_conic_gradient_set(Tvg_Gradient grad, float cx, float cy, float angle)
+{
+    if (grad) return (Tvg_Result) reinterpret_cast<ConicGradient*>(grad)->conic(cx, cy, angle);
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
+
+
+TVG_API Tvg_Result tvg_conic_gradient_get(const Tvg_Gradient grad, float* cx, float* cy, float* angle)
+{
+    if (grad) return (Tvg_Result) reinterpret_cast<const ConicGradient*>(grad)->conic(cx, cy, angle);
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
@@ -870,6 +934,11 @@ TVG_API Tvg_Result tvg_scene_add_effect_gaussian_blur(Tvg_Paint scene, double si
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API Tvg_Result tvg_scene_add_effect_motion_blur(Tvg_Paint scene, double distance, double angle, int quality)
+{
+    if (scene) return (Tvg_Result) reinterpret_cast<Scene*>(scene)->add(SceneEffect::MotionBlur, distance, angle, quality);
+    return TVG_RESULT_INVALID_ARGUMENT;
+}
 
 TVG_API Tvg_Result tvg_scene_add_effect_fill(Tvg_Paint scene, int r, int g, int b, int a)
 {
@@ -999,13 +1068,17 @@ TVG_API Tvg_Result tvg_text_get_text_metrics(const Tvg_Paint text, Tvg_Text_Metr
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
-
-TVG_API Tvg_Result tvg_text_get_glyph_metrics(const Tvg_Paint text, const char* ch, Tvg_Glyph_Metrics* metrics)
+TVG_API Tvg_Result tvg_text_get_glyph_metrics(const Tvg_Paint text, const char* ch, Tvg_Glyph_Metrics* metrics, const char** next)
 {
-    if (text && metrics) return (Tvg_Result) reinterpret_cast<Text*>(text)->metrics(ch, *reinterpret_cast<GlyphMetrics*>(metrics));
+    if (text && metrics) return (Tvg_Result) reinterpret_cast<Text*>(text)->metrics(ch, *reinterpret_cast<GlyphMetrics*>(metrics), next);
     return TVG_RESULT_INVALID_ARGUMENT;
 }
 
+TVG_API uint32_t tvg_text_get_length(const Tvg_Paint text)
+{
+    if (text) return reinterpret_cast<Text*>(text)->length();
+    return 0;
+}
 
 TVG_API Tvg_Result tvg_font_load(const char* path)
 {
@@ -1247,27 +1320,19 @@ TVG_API Tvg_Result tvg_lottie_animation_get_markers_cnt(Tvg_Animation animation,
     return TVG_RESULT_NOT_SUPPORTED;
 }
 
-
-TVG_API Tvg_Result tvg_lottie_animation_get_marker(Tvg_Animation animation, uint32_t idx, const char** name)
+TVG_API TVG_DEPRECATED Tvg_Result tvg_lottie_animation_get_marker(Tvg_Animation animation, uint32_t idx, const char** name)
 {
-#ifdef THORVG_LOTTIE_LOADER_SUPPORT
-    if (animation && name) {
-        *name = reinterpret_cast<LottieAnimation*>(animation)->marker(idx);
-        if (!(*name)) return TVG_RESULT_INVALID_ARGUMENT;
-        return TVG_RESULT_SUCCESS;
-    }
-    return TVG_RESULT_INVALID_ARGUMENT;
-#endif
-    return TVG_RESULT_NOT_SUPPORTED;
+    if (!name) return TVG_RESULT_INVALID_ARGUMENT;  // for backward compat.
+    return tvg_lottie_animation_get_marker_info(animation, idx, name, nullptr, nullptr);
 }
 
 TVG_API Tvg_Result tvg_lottie_animation_get_marker_info(Tvg_Animation animation, uint32_t idx, const char** name, float* begin, float* end)
 {
 #ifdef THORVG_LOTTIE_LOADER_SUPPORT
-    const char* n = nullptr;
-    if (animation) n = reinterpret_cast<LottieAnimation*>(animation)->marker(idx, begin, end);
-    if (name) *name = n;
-    if (n) return TVG_RESULT_SUCCESS;
+    if (!animation) return TVG_RESULT_INVALID_ARGUMENT;
+    auto ret = reinterpret_cast<LottieAnimation*>(animation)->marker(idx, begin, end);
+    if (name) *name = ret;
+    if (ret) return TVG_RESULT_SUCCESS;
     auto markerCnt = reinterpret_cast<LottieAnimation*>(animation)->markersCnt();
     if (markerCnt > 0 && idx >= markerCnt) return TVG_RESULT_INVALID_ARGUMENT;
     return TVG_RESULT_INSUFFICIENT_CONDITION;
@@ -1275,10 +1340,28 @@ TVG_API Tvg_Result tvg_lottie_animation_get_marker_info(Tvg_Animation animation,
     return TVG_RESULT_NOT_SUPPORTED;
 }
 
-TVG_API Tvg_Result tvg_lottie_animation_tween(Tvg_Animation animation, float from, float to, float progress)
+TVG_DEPRECATED TVG_API Tvg_Result tvg_lottie_animation_tween(Tvg_Animation animation, float from, float to, float progress)
 {
 #ifdef THORVG_LOTTIE_LOADER_SUPPORT
     if (animation) return (Tvg_Result) reinterpret_cast<LottieAnimation*>(animation)->tween(from, to, progress);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_lottie_animation_tween_to(Tvg_Animation animation, float to)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    if (animation) return (Tvg_Result) reinterpret_cast<LottieAnimation*>(animation)->tweenTo(to);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_lottie_animation_tween_go(Tvg_Animation animation, float progress)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    if (animation) return (Tvg_Result) reinterpret_cast<LottieAnimation*>(animation)->tween(progress);
     return TVG_RESULT_INVALID_ARGUMENT;
 #endif
     return TVG_RESULT_NOT_SUPPORTED;
@@ -1292,6 +1375,181 @@ TVG_API Tvg_Result tvg_lottie_animation_set_quality(Tvg_Animation animation, uin
 #endif
     return TVG_RESULT_NOT_SUPPORTED;
 }
+
+
+TVG_API bool tvg_lottie_animation_expressions_supported(void)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    return LottieAnimation::expressions();
+#endif
+    return false;
+}
+
+
+TVG_API Tvg_Result tvg_lottie_animation_set_audio_resolver(Tvg_Animation animation, Tvg_Audio_Resolver resolver, void* data)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    if (!animation) return TVG_RESULT_INVALID_ARGUMENT;
+    auto anim = reinterpret_cast<tvg::LottieAnimation*>(animation);
+    if (!resolver) return (Tvg_Result) anim->resolver(nullptr, nullptr);
+    return (Tvg_Result) anim->resolver([resolver](const tvg::LottieAudioResolver& in, void* data) {
+        Tvg_Audio_Info info{in.src, in.mimeType, in.size, in.offset, in.volume, in.active, in.embedded};
+        resolver(&info, data);
+    }, data);
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_lottie_animation_set_volume(Tvg_Animation animation, float volume)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    if (animation) return (Tvg_Result) reinterpret_cast<LottieAnimation*>(animation)->volume(volume);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API float tvg_lottie_animation_get_volume(const Tvg_Animation animation)
+{
+#ifdef THORVG_LOTTIE_LOADER_SUPPORT
+    if (animation) return reinterpret_cast<LottieAnimation*>(animation)->volume();
+#endif
+    return 0.0f;
+}
+
+/************************************************************************/
+/* Video API                                                            */
+/************************************************************************/
+
+TVG_API Tvg_Video tvg_video_new()
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    return (Tvg_Video)Video::gen();
+#endif
+    return nullptr;
+}
+
+TVG_API Tvg_Result tvg_video_del(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (!video) return TVG_RESULT_INVALID_ARGUMENT;
+    delete (reinterpret_cast<Video*>(video));
+    return TVG_RESULT_SUCCESS;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Paint tvg_video_get_picture(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Paint) reinterpret_cast<Video*>(video)->picture();
+#endif
+    return nullptr;
+}
+
+TVG_API Tvg_Result tvg_video_play(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->play();
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_video_pause(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->pause();
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_video_stop(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->stop();
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_video_seek(Tvg_Video video, float seconds)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->seek(seconds);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API Tvg_Result tvg_video_set_loop(Tvg_Video video, bool on)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->loop(on);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API bool tvg_video_get_loop(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return reinterpret_cast<Video*>(video)->loop();
+#endif
+    return false;
+}
+
+TVG_API Tvg_Result tvg_video_set_volume(Tvg_Video video, float volume)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->volume(volume);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API float tvg_video_get_volume(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return reinterpret_cast<Video*>(video)->volume();
+#endif
+    return 0.0f;
+}
+
+TVG_API Tvg_Result tvg_video_set_mute(Tvg_Video video, bool on)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return (Tvg_Result) reinterpret_cast<Video*>(video)->mute(on);
+    return TVG_RESULT_INVALID_ARGUMENT;
+#endif
+    return TVG_RESULT_NOT_SUPPORTED;
+}
+
+TVG_API bool tvg_video_get_muted(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return reinterpret_cast<Video*>(video)->muted();
+#endif
+    return false;
+}
+
+TVG_API float tvg_video_get_time(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return reinterpret_cast<Video*>(video)->time();
+#endif
+    return 0.0f;
+}
+
+TVG_API float tvg_video_get_duration(Tvg_Video video)
+{
+#ifdef THORVG_MEDIA_LOADER_SUPPORT
+    if (video) return reinterpret_cast<Video*>(video)->duration();
+#endif
+    return 0.0f;
+}
+
 
 #ifdef __cplusplus
 }

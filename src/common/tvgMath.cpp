@@ -21,86 +21,20 @@
  */
 
 #include "tvgMath.h"
-#include "tvgArray.h"
 
-#define BEZIER_EPSILON 1e-2f
-
-
-/************************************************************************/
-/* Internal Class Implementation                                        */
-/************************************************************************/
-
-static float _lengthApprox(const Point& pt1, const Point& pt2)
+namespace tvg
 {
-    return tvg::length(pt1, pt2);
-}
+
+/************************************************************************/
+/* General                                                              */
+/************************************************************************/
 
 static float _length(const Point& pt1, const Point& pt2)
 {
-    Point diff = {pt2.x - pt1.x, pt2.y - pt1.y};
-    return sqrtf(diff.x * diff.x + diff.y * diff.y);
+    return tvg::length(pt2 - pt1);
 }
 
-
-template<typename LengthFunc>
-float _bezLength(const Bezier& cur, LengthFunc lineLengthFunc)
-{
-    Bezier left, right;
-    auto len = lineLengthFunc(cur.start, cur.ctrl1) + lineLengthFunc(cur.ctrl1, cur.ctrl2) + lineLengthFunc(cur.ctrl2, cur.end);
-    auto chord = lineLengthFunc(cur.start, cur.end);
-
-    if (fabsf(len - chord) > BEZIER_EPSILON) {
-        cur.split(left, right);
-        return _bezLength(left, lineLengthFunc) + _bezLength(right, lineLengthFunc);
-    }
-    return len;
-}
-
-
-template<typename LengthFunc>
-float _bezAt(const Bezier& bz, float at, float length, LengthFunc lineLengthFunc)
-{
-    auto biggest = 1.0f;
-    auto smallest = 0.0f;
-    auto t = 0.5f;
-
-    //just in case to prevent an infinite loop
-    if (at <= 0) return 0.0f;
-    if (at >= length) return 1.0f;
-
-    while (true) {
-        auto right = bz;
-        Bezier left;
-        right.split(t, left);
-        length = _bezLength(left, lineLengthFunc);
-        if (fabsf(length - at) < BEZIER_EPSILON || fabsf(smallest - biggest) < 1e-3f) {
-            break;
-        }
-        if (length < at) {
-            smallest = t;
-            t = (t + biggest) * 0.5f;
-        } else {
-            biggest = t;
-            t = (smallest + t) * 0.5f;
-        }
-    }
-    return t;
-}
-
-
-/************************************************************************/
-/* External Class Implementation                                        */
-/************************************************************************/
-
-namespace tvg {
-
-uint8_t lerp(const uint8_t &start, const uint8_t &end, float t)
-{
-    return static_cast<uint8_t>(tvg::clamp(static_cast<int>(start + (end - start) * t), 0, 255));
-}
-
-
-float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32_t ptsCnt)
+float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32_t ptsCnt, bool accuracy)
 {
     if (ptsCnt < 2) return 0.0f;
 
@@ -110,7 +44,7 @@ float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32
     while (cmdsCnt-- > 0) {
         switch (*cmds) {
             case PathCommand::Close: {
-                length += tvg::length(*(pts - 1), *start);
+                length += accuracy ? _length(*(pts - 1), *start) : tvg::length(*(pts - 1), *start);
                 break;
             }
             case PathCommand::MoveTo: {
@@ -119,7 +53,7 @@ float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32
                 break;
             }
             case PathCommand::LineTo: {
-                length += tvg::length(*(pts - 1), *pts);
+                length += accuracy ? _length(*(pts - 1), *pts) : tvg::length(*(pts - 1), *pts);
                 ++pts;
                 break;
             }
@@ -135,7 +69,6 @@ float length(const PathCommand* cmds, uint32_t cmdsCnt, const Point* pts, uint32
     return length;
 }
 
-
 //https://en.wikipedia.org/wiki/Remez_algorithm
 float atan2(float y, float x)
 {
@@ -148,7 +81,6 @@ float atan2(float y, float x)
     if (y < 0) return -r;
     return r;
 }
-
 
 bool inverse(const Matrix* m, Matrix* out)
 {
@@ -172,7 +104,6 @@ bool inverse(const Matrix* m, Matrix* out)
     return true;
 }
 
-
 bool identity(const Matrix* m)
 {
     if (m->e11 != 1.0f || m->e12 != 0.0f || m->e13 != 0.0f ||
@@ -182,7 +113,6 @@ bool identity(const Matrix* m)
     }
     return true;
 }
-
 
 void rotate(Matrix* m, float degree)
 {
@@ -197,7 +127,6 @@ void rotate(Matrix* m, float degree)
     m->e21 = m->e22 * sinVal;
     m->e22 *= cosVal;
 }
-
 
 Matrix operator*(const Matrix& lhs, const Matrix& rhs)
 {
@@ -218,7 +147,6 @@ Matrix operator*(const Matrix& lhs, const Matrix& rhs)
     return m;
 }
 
-
 bool operator==(const Matrix& lhs, const Matrix& rhs)
 {
     if (!tvg::equal(lhs.e11, rhs.e11) || !tvg::equal(lhs.e12, rhs.e12) || !tvg::equal(lhs.e13, rhs.e13) ||
@@ -229,15 +157,10 @@ bool operator==(const Matrix& lhs, const Matrix& rhs)
     return true;
 }
 
-
 void operator*=(Point& pt, const Matrix& m)
 {
-    auto tx = pt.x * m.e11 + pt.y * m.e12 + m.e13;
-    auto ty = pt.x * m.e21 + pt.y * m.e22 + m.e23;
-    pt.x = tx;
-    pt.y = ty;
+    pt = pt * m;
 }
-
 
 Point operator*(const Point& pt, const Matrix& m)
 {
@@ -245,7 +168,6 @@ Point operator*(const Point& pt, const Matrix& m)
     auto ty = pt.x * m.e21 + pt.y * m.e22 + m.e23;
     return {tx, ty};
 }
-
 
 Point normal(const Point& p1, const Point& p2)
 {
@@ -257,71 +179,97 @@ Point normal(const Point& p1, const Point& p2)
     return {-unitDir.y, unitDir.x};
 }
 
-
 void normalize(Point& pt)
 {
     if (zero(pt)) return;       //prevent zero division
-    auto ilength = 1.0f / sqrtf((pt.x * pt.x) + (pt.y * pt.y));
-    pt.x *= ilength;
-    pt.y *= ilength;
+    pt *= 1.0f / length(pt);
 }
 
+/************************************************************************/
+/* Line                                                                 */
+/************************************************************************/
 
 float Line::length() const
 {
     return _length(pt1, pt2);
 }
 
-
 void Line::split(float at, Line& left, Line& right) const
 {
-    auto len = length();
-    auto dx = ((pt2.x - pt1.x) / len) * at;
-    auto dy = ((pt2.y - pt1.y) / len) * at;
+    auto delta = pt2 - pt1;
+    auto offset = (delta / tvg::length(delta)) * at;
     left.pt1 = pt1;
-    left.pt2.x = left.pt1.x + dx;
-    left.pt2.y = left.pt1.y + dy;
+    left.pt2 = left.pt1 + offset;
     right.pt1 = left.pt2;
     right.pt2 = pt2;
 }
 
+/************************************************************************/
+/* Bezier                                                               */
+/************************************************************************/
 
-Bezier::Bezier(const Point& st, const Point& ed, float radius)
+#define BEZIER_EPSILON 1e-2f
+
+static float _lengthApprox(const Point& pt1, const Point& pt2)
 {
-    // Calculate the angle between the start and end points
-    auto angle = tvg::atan(ed - st);
-
-    // Calculate the control points of the cubic bezier curve
-    auto c = radius * PATH_KAPPA;  // c = radius * (4/3) * tan(pi/8)
- 
-    start = {st.x, st.y};
-    ctrl1 = {st.x + radius * cos(angle), st.y + radius * sin(angle)};
-    ctrl2 = {ed.x - c * cos(angle), ed.y - c * sin(angle)};
-    end = {ed.x, ed.y};
+    return tvg::length(pt1, pt2);
 }
 
+using LengthFunc = float (*)(const Point&, const Point&);
+
+static float _bezLength(const Bezier& cur, LengthFunc lineLengthFunc)
+{
+    Bezier left, right;
+    auto len = lineLengthFunc(cur.start, cur.ctrl1) + lineLengthFunc(cur.ctrl1, cur.ctrl2) + lineLengthFunc(cur.ctrl2, cur.end);
+    auto chord = lineLengthFunc(cur.start, cur.end);
+
+    if (fabsf(len - chord) > BEZIER_EPSILON) {
+        cur.split(left, right);
+        return _bezLength(left, lineLengthFunc) + _bezLength(right, lineLengthFunc);
+    }
+    return len;
+}
+
+static float _bezAt(const Bezier& bz, float at, float length, LengthFunc lineLengthFunc)
+{
+    auto biggest = 1.0f;
+    auto smallest = 0.0f;
+    auto t = 0.5f;
+
+    // just in case to prevent an infinite loop
+    if (at <= 0) return 0.0f;
+    if (at >= length) return 1.0f;
+
+    while (true) {
+        auto right = bz;
+        Bezier left;
+        right.split(t, left);
+        length = _bezLength(left, lineLengthFunc);
+        if (fabsf(length - at) < BEZIER_EPSILON || fabsf(smallest - biggest) < 1e-3f) {
+            break;
+        }
+        if (length < at) {
+            smallest = t;
+            t = (t + biggest) * 0.5f;
+        } else {
+            biggest = t;
+            t = (smallest + t) * 0.5f;
+        }
+    }
+    return t;
+}
 
 void Bezier::split(Bezier& left, Bezier& right) const
 {
-    auto c = (ctrl1.x + ctrl2.x) * 0.5f;
-    left.ctrl1.x = (start.x + ctrl1.x) * 0.5f;
-    right.ctrl2.x = (ctrl2.x + end.x) * 0.5f;
-    left.start.x = start.x;
-    right.end.x = end.x;
-    left.ctrl2.x = (left.ctrl1.x + c) * 0.5f;
-    right.ctrl1.x = (right.ctrl2.x + c) * 0.5f;
-    left.end.x = right.start.x = (left.ctrl2.x + right.ctrl1.x) * 0.5f;
-
-    c = (ctrl1.y + ctrl2.y) * 0.5f;
-    left.ctrl1.y = (start.y + ctrl1.y) * 0.5f;
-    right.ctrl2.y = (ctrl2.y + end.y) * 0.5f;
-    left.start.y = start.y;
-    right.end.y = end.y;
-    left.ctrl2.y = (left.ctrl1.y + c) * 0.5f;
-    right.ctrl1.y = (right.ctrl2.y + c) * 0.5f;
-    left.end.y = right.start.y = (left.ctrl2.y + right.ctrl1.y) * 0.5f;
+    auto c = (ctrl1 + ctrl2) * 0.5f;
+    left.ctrl1 = (start + ctrl1) * 0.5f;
+    right.ctrl2 = (ctrl2 + end) * 0.5f;
+    left.start = start;
+    right.end = end;
+    left.ctrl2 = (left.ctrl1 + c) * 0.5f;
+    right.ctrl1 = (right.ctrl2 + c) * 0.5f;
+    left.end = right.start = (left.ctrl2 + right.ctrl1) * 0.5f;
 }
-
 
 void Bezier::split(float at, Bezier& left, Bezier& right) const
 {
@@ -330,98 +278,36 @@ void Bezier::split(float at, Bezier& left, Bezier& right) const
     right.split(t, left);
 }
 
-
 float Bezier::length() const
 {
     return _bezLength(*this, _length);
 }
-
 
 float Bezier::lengthApprox() const
 {
     return _bezLength(*this, _lengthApprox);
 }
 
-
 void Bezier::split(float t, Bezier& left)
 {
     left.start = start;
-
-    left.ctrl1.x = start.x + t * (ctrl1.x - start.x);
-    left.ctrl1.y = start.y + t * (ctrl1.y - start.y);
-
-    left.ctrl2.x = ctrl1.x + t * (ctrl2.x - ctrl1.x); //temporary holding spot
-    left.ctrl2.y = ctrl1.y + t * (ctrl2.y - ctrl1.y); //temporary holding spot
-
-    ctrl2.x = ctrl2.x + t * (end.x - ctrl2.x);
-    ctrl2.y = ctrl2.y + t * (end.y - ctrl2.y);
-
-    ctrl1.x = left.ctrl2.x + t * (ctrl2.x - left.ctrl2.x);
-    ctrl1.y = left.ctrl2.y + t * (ctrl2.y - left.ctrl2.y);
-
-    left.ctrl2.x = left.ctrl1.x + t * (left.ctrl2.x - left.ctrl1.x);
-    left.ctrl2.y = left.ctrl1.y + t * (left.ctrl2.y - left.ctrl1.y);
-
-    left.end.x = start.x = left.ctrl2.x + t * (ctrl1.x - left.ctrl2.x);
-    left.end.y = start.y = left.ctrl2.y + t * (ctrl1.y - left.ctrl2.y);
+    left.ctrl1 = start + t * (ctrl1 - start);
+    left.ctrl2 = ctrl1 + t * (ctrl2 - ctrl1);  // temporary holding spot
+    ctrl2 = ctrl2 + t * (end - ctrl2);
+    ctrl1 = left.ctrl2 + t * (ctrl2 - left.ctrl2);
+    left.ctrl2 = left.ctrl1 + t * (left.ctrl2 - left.ctrl1);
+    left.end = start = left.ctrl2 + t * (ctrl1 - left.ctrl2);
 }
-
 
 float Bezier::at(float at, float length) const
 {
     return _bezAt(*this, at, length, _length);
 }
 
-
 float Bezier::atApprox(float at, float length) const
 {
     return _bezAt(*this, at, length, _lengthApprox);
 }
-
-
-Point Bezier::at(float t) const
-{
-    Point cur;
-    auto it = 1.0f - t;
-
-    auto ax = start.x * it + ctrl1.x * t;
-    auto bx = ctrl1.x * it + ctrl2.x * t;
-    auto cx = ctrl2.x * it + end.x * t;
-    ax = ax * it + bx * t;
-    bx = bx * it + cx * t;
-    cur.x = ax * it + bx * t;
-
-    float ay = start.y * it + ctrl1.y * t;
-    float by = ctrl1.y * it + ctrl2.y * t;
-    float cy = ctrl2.y * it + end.y * t;
-    ay = ay * it + by * t;
-    by = by * it + cy * t;
-    cur.y = ay * it + by * t;
-
-    return cur;
-}
-
-
-float Bezier::angle(float t) const
-{
-    if (t < 0 || t > 1) return 0;
-
-    //derivate
-    // p'(t) = 3 * (-(1-2t+t^2) * p0 + (1 - 4 * t + 3 * t^2) * p1 + (2 * t - 3 *
-    // t^2) * p2 + t^2 * p3)
-    float mt = 1.0f - t;
-    float d = t * t;
-    float a = -mt * mt;
-    float b = 1 - 4 * t + 3 * d;
-    float c = 2 * t - 3 * d;
-
-    Point pt ={a * start.x + b * ctrl1.x + c * ctrl2.x + d * end.x, a * start.y + b * ctrl1.y + c * ctrl2.y + d * end.y};
-    pt.x *= 3;
-    pt.y *= 3;
-
-    return rad2deg(tvg::atan(pt));
-}
-
 
 void Bezier::bounds(BBox& box, const Point& start, const Point& ctrl1, const Point& ctrl2, const Point& end)
 {
@@ -440,6 +326,18 @@ void Bezier::bounds(BBox& box, const Point& start, const Point& ctrl1, const Poi
         auto a = -1.0f * start + 3.0f * ctrl1 - 3.0f * ctrl2 + end;
         auto b = start - 2.0f * ctrl1 + ctrl2;
         auto c = -1.0f * start + ctrl1;
+        if (tvg::zero(a)) {
+            if (tvg::zero(b)) return;
+            auto t = -c / (2.0f * b);
+            if (t > 0.0f && t < 1.0f) {
+                auto s = 1.0f - t;
+                auto q = s * s * s * start + 3.0f * s * s * t * ctrl1 + 3.0f * s * t * t * ctrl2 + t * t * t * end;
+                if (q < min) min = q;
+                if (q > max) max = q;
+            }
+            return;
+        }
+
         auto h = b * b - a * c;
         if (h <= 0.0f) return;
         h = sqrtf(h);
@@ -457,7 +355,6 @@ void Bezier::bounds(BBox& box, const Point& start, const Point& ctrl1, const Poi
     findMinMax(start.y, ctrl1.y, ctrl2.y, end.y, box.min.y, box.max.y);
 }
 
-
 bool Bezier::flatten(float tolerance) const
 {
     float diff1_x = fabsf((ctrl1.x * 3.f) - (start.x * 2.f) - end.x);
@@ -469,37 +366,43 @@ bool Bezier::flatten(float tolerance) const
     return (diff1_x + diff1_y <= tolerance);
 }
 
-
 uint32_t Bezier::segments(float scale) const
 {
     static constexpr uint32_t MaxSegments = 1u << 10; // 2^10 segments cap keeps runtime bounded
+    // Depth first, the halves still to flatten are only a few: they're kept on the stack,
+    // and only a deeper subdivision moves them to the heap.
+    static constexpr uint32_t Local = 8;
+    Bezier local[Local];
+    auto stack = local;
+    uint32_t reserved = Local;
+    uint32_t pending = 0;
     auto tolerance = 0.5f / scale;
     uint32_t count = 0;
-    Array<Bezier> stack;
-    stack.push(*this);
-    Bezier left, right;
+    stack[pending++] = *this;
 
-    while (!stack.empty()) {
-        auto current = stack.pick();
+    while (pending > 0) {
+        auto current = stack[--pending];
         if (current.flatten(tolerance)) {
             ++count;
             continue;
         }
-        if (count + stack.count + 2 >= MaxSegments) {
+        if (count + pending + 2 >= MaxSegments) {
             TVGERR("Common", "Bezier segments count exceeded the maximum limit.");
-            return MaxSegments;
+            count = MaxSegments;
+            break;
         }
-        current.split(left, right);
-        stack.push(left);
-        stack.push(right);
+        if (pending + 2 > reserved) {
+            reserved *= 2;
+            auto grown = tvg::malloc<Bezier>(sizeof(Bezier) * reserved);
+            memcpy(grown, stack, sizeof(Bezier) * pending);
+            if (stack != local) tvg::free(stack);
+            stack = grown;
+        }
+        current.split(stack[pending], stack[pending + 1]);
+        pending += 2;
     }
+    if (stack != local) tvg::free(stack);
     return count;
-}
-
-
-Bezier Bezier::operator*(const Matrix& m)
-{
-    return Bezier{start * m, ctrl1* m, ctrl2 * m, end * m};
 }
 
 }  // namespace tvg

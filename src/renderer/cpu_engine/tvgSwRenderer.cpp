@@ -20,21 +20,17 @@
  * SOFTWARE.
  */
 
-#include <algorithm>
 #include "tvgSwCommon.h"
+#include "tvgSwRasterCore.h"
 #include "tvgTaskScheduler.h"
 #include "tvgSwRenderer.h"
-
-#ifdef THORVG_OPENMP_SUPPORT
-    #include <omp.h>
-#endif
 
 /************************************************************************/
 /* Internal Class Implementation                                        */
 /************************************************************************/
 
 static int32_t _rendererCnt = -1;
-static mutex _rendererMtx;
+static StrictKey _rendererMtx;
 
 struct SwTask : Task
 {
@@ -62,8 +58,8 @@ struct SwTask : Task
 
     void invisible()
     {
-        curBox.reset();
-        if (!nodirty) dirtyRegion->add(prvBox, curBox);
+        valid = false;
+        if (!nodirty) dirtyRegion->add(prvBox, {});
     }
 
     bool ready(bool condition)
@@ -79,6 +75,13 @@ struct SwTask : Task
         return false;
     }
 
+    bool complete()
+    {
+        prvBox = valid ? curBox : RenderRegion{};
+        nodirty = false;
+        return true;
+    }
+
     virtual bool clip(SwRle* target) = 0;
     virtual ~SwTask() {}
 };
@@ -89,6 +92,7 @@ struct SwShapeTask : SwTask
     SwShape shape;
     const RenderShape* rshape = nullptr;
     bool clipper = false;
+    bool filled = false;
 
     ~SwShapeTask()
     {
@@ -101,77 +105,76 @@ struct SwShapeTask : SwTask
        Additionally, the stroke style should not be dashed. */
     bool antialiasing(float strokeWidth)
     {
-        return renderer->antiAlias && (strokeWidth < 2.0f || rshape->stroke->dash.count > 0 || rshape->stroke->first || rshape->trimpath() || rshape->stroke->color.a < 255);
+        return renderer->antiAlias && (strokeWidth < 2.0f || rshape->strk->dash.count > 0 || rshape->strk->first || rshape->trimpath() || rshape->strk->color.a < 255);
     }
 
     float validStrokeWidth(bool clipper)
     {
-        if (!rshape->stroke || tvg::zero(rshape->stroke->width)) return 0.0f;
-        if (!clipper && (!rshape->stroke->fill && (rshape->stroke->color.a == 0))) return 0.0f;
-        if (tvg::zero(rshape->stroke->trim.begin - rshape->stroke->trim.end)) return 0.0f;
-        return (rshape->stroke->width * sqrt(transform.e11 * transform.e11 + transform.e12 * transform.e12));
+        if (!rshape->strk || tvg::zero(rshape->strk->width)) return 0.0f;
+        if (!clipper && (!rshape->strk->fill && (rshape->strk->color.a == 0))) return 0.0f;
+        if (tvg::zero(rshape->strk->trim.begin - rshape->strk->trim.end)) return 0.0f;
+        return (rshape->strk->width * sqrt(transform.e11 * transform.e11 + transform.e12 * transform.e12));
     }
 
     bool clip(SwRle* target) override
     {
-        if (shape.strokeRle) return rleClip(target, shape.strokeRle);
-        if (shape.fastTrack) return rleClip(target, &curBox);
-        if (shape.rle) return rleClip(target, shape.rle);
+        if (target) {
+            if (shape.strokeRle) return rleClip(target, shape.strokeRle);
+            if (shape.fastTrack) return rleClip(target, &curBox);
+            if (shape.rle) return rleClip(target, shape.rle);
+        }
         return false;
     }
 
     void run(unsigned tid) override
     {
+        auto flag = flags[0];
         auto strokeWidth = validStrokeWidth(clipper);
-        auto updateShape = flags[0] & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip);
-        auto updateFill = (flags[0] & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient));
+        auto fill = (rshape->fill || rshape->color.a > 0 || clipper);
+        if (fill != filled) flag |= RenderUpdateFlag::Path;
+        auto updateShape = flag & (RenderUpdateFlag::Path | RenderUpdateFlag::Transform | RenderUpdateFlag::Clip);
+        auto updateFill = flag & (RenderUpdateFlag::Color | RenderUpdateFlag::Gradient | RenderUpdateFlag::Transform);
 
         //Shape
         if (updateShape) {
             shapeReset(shape);
-            if (rshape->fill || rshape->color.a > 0 || clipper) {
-                auto composite = clips.count > 0 ? true : false;
-                if (!shapeGenRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, composite, antialiasing(strokeWidth))) {
-                    updateFill = false;
-                    curBox.reset();
-                }
+            filled = fill;
+            if (!fill || !shapeGenRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, !clips.empty(), antialiasing(strokeWidth))) {
+                updateFill = false;
+                curBox.reset();
             }
         }
         //Fill
         if (updateFill) {
-            if (auto fill = rshape->fill) {
-                auto ctable = (flags[0] & RenderUpdateFlag::Gradient) ? true : false;
-                if (!shapeGenFillColors(shape, fill, transform, renderer->surface, opacity, ctable)) goto err;
-            }
+            if (!fillPrepare(shape.fill, rshape->fill, transform, renderer->surface, opacity, (flag & RenderUpdateFlag::Gradient))) goto dismiss;
         }
         //Stroke
-        if (updateShape || flags[0] & RenderUpdateFlag::Stroke) {
-            if (strokeWidth > 0.0f) {
-                if (!shapeGenStrokeRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, renderer->antiAlias)) goto err;
-                if (auto fill = rshape->strokeFill()) {
-                    auto ctable = (flags[0] & RenderUpdateFlag::GradientStroke) ? true : false;
-                    if (!shapeGenStrokeFillColors(shape, fill, transform, renderer->surface, opacity, ctable)) goto err;
-                }
-            } else {
-                shapeDelStroke(shape);
+        if (strokeWidth > 0.0f) {
+            auto updateStroke = updateShape || (flag & RenderUpdateFlag::Stroke);
+            if (updateStroke && !shapeGenStrokeRle(shape, rshape, transform, clipBox, curBox, renderer->mpool, tid, renderer->antiAlias)) goto dismiss;
+            auto ctable = flag & RenderUpdateFlag::GradientStroke;
+            if (ctable || flag & RenderUpdateFlag::Transform) {
+                if (!fillPrepare(shape.stroke->fill, rshape->strokeFill(), transform, renderer->surface, opacity, ctable)) goto dismiss;
             }
+        } else {
+            shapeDelStroke(shape);
         }
 
         shapeDelOutline(shape);
 
         //Clip Path
-        ARRAY_FOREACH(p, clips) {
-            auto clipper = static_cast<SwTask*>(*p);
-            auto clipShapeRle = shape.rle ? clipper->clip(shape.rle) : true;
-            auto clipStrokeRle = shape.strokeRle ? clipper->clip(shape.strokeRle) : true;
-            if (!clipShapeRle || !clipStrokeRle) goto err;
+        for (auto& p : clips) {
+            auto clipper = static_cast<SwTask*>(p);
+            auto clipShape = clipper->clip(shape.rle);
+            auto clipStroke = clipper->clip(shape.strokeRle);
+            if (!clipShape && !clipStroke) goto dismiss;
         }
 
         valid = true;
         if (!nodirty) dirtyRegion->add(prvBox, curBox);
         return;
 
-    err:
+    dismiss:
         shapeReset(shape);
         rleReset(shape.strokeRle);
         invisible();
@@ -182,6 +185,7 @@ struct SwShapeTask : SwTask
 struct SwImageTask : SwTask
 {
     SwImage image;
+    SwImageScaler scaler{image};
     RenderSurface* source;                //Image source
 
     ~SwImageTask()
@@ -199,13 +203,14 @@ struct SwImageTask : SwTask
     {
         //Convert colorspace if it's not aligned.
         rasterConvertCS(source, renderer->surface->cs);
-        rasterPremultiply(source);
+        rasterPremultiplySurface(source);
 
         image.data = source->data;
         image.w = source->w;
         image.h = source->h;
         image.stride = source->stride;
         image.channelSize = source->channelSize;
+        image.alphaIgnored = source->opaque;
 
         auto updateImage = flags[0] & (RenderUpdateFlag::Image | RenderUpdateFlag::Clip | RenderUpdateFlag::Transform);
         auto updateColor = flags[0] & (RenderUpdateFlag::Color);
@@ -215,12 +220,13 @@ struct SwImageTask : SwTask
             if (updateImage) imageReset(image);
             if (!image.data || image.w == 0 || image.h == 0) goto err;
             if (!imagePrepare(image, transform, clipBox, curBox, renderer->mpool, tid)) goto err;
+            if (image.method == SwImage::Method::Scaled) scaler.prepare(transform, curBox);
             valid = true;
             if (clips.count > 0) {
                 if (!imageGenRle(image, curBox, renderer->mpool, tid, false)) goto err;
                 if (image.rle) {
-                    ARRAY_FOREACH(p, clips) {
-                        auto clipper = static_cast<SwTask*>(*p);
+                    for (auto& p : clips) {
+                        auto clipper = static_cast<SwTask*>(p);
                         if (!clipper->clip(image.rle)) goto err;
                     }
                     if (!nodirty) dirtyRegion->add(prvBox, curBox);
@@ -267,20 +273,26 @@ bool SwRenderer::clear()
 bool SwRenderer::sync()
 {
     //clear if the rendering was not triggered.
-    ARRAY_FOREACH(p, tasks) {
-        (*p)->done();
-        if ((*p)->disposed) delete(*p);
-        else (*p)->pushed = false;
+    for (auto& p : tasks) {
+        p->done();
+        if (p->disposed) delete (p);
+        else p->pushed = false;
     }
     tasks.clear();
+
+    if (rendered) {
+        dirtyRegion.clear();
+        fulldraw = false;
+        rendered = false;
+    }
 
     return true;
 }
 
-
-bool SwRenderer::target(pixel_t* data, uint32_t stride, uint32_t w, uint32_t h, ColorSpace cs)
+Result SwRenderer::target(pixel_t* data, uint32_t stride, uint32_t w, uint32_t h, ColorSpace cs)
 {
-    if (!data || stride == 0 || w == 0 || h == 0 || w > stride) return false;
+    if (!data || stride == 0 || w == 0 || h == 0 || w > stride) return Result::InvalidArguments;
+    if (cs != ColorSpace::ABGR8888 && cs != ColorSpace::ABGR8888S && cs != ColorSpace::ARGB8888 && cs != ColorSpace::ARGB8888S) return Result::NonSupport;
 
     clearCompositors();
 
@@ -319,14 +331,14 @@ bool SwRenderer::preRender()
     if (!surface) return false;
     if (fulldraw || dirtyRegion.deactivated()) return true;
 
-    ARRAY_FOREACH(p, tasks) (*p)->done();
+    for (auto& p : tasks) p->done();
 
     dirtyRegion.commit();
 
     //clear buffer for partial regions
     for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
-        ARRAY_FOREACH(p, dirtyRegion.get(idx)) {
-            rasterClear(surface, p->x(), p->y(), p->w(), p->h());
+        for (auto& p : dirtyRegion.get(idx)) {
+            rasterClear(surface, p.x(), p.y(), p.w(), p.h());
         }
     }
 
@@ -337,10 +349,10 @@ bool SwRenderer::preRender()
 void SwRenderer::clearCompositors()
 {
     //Free Composite Caches
-    ARRAY_FOREACH(p, compositors) {
-        tvg::free((*p)->compositor->image.data);
-        delete((*p)->compositor);
-        delete(*p);
+    for (auto& p : compositors) {
+        tvg::free(p->compositor->image.data);
+        delete (p->compositor);
+        delete (p);
     }
     compositors.reset();
 }
@@ -348,14 +360,23 @@ void SwRenderer::clearCompositors()
 
 bool SwRenderer::postRender()
 {
-    //Unmultiply alpha if needed
+    // unmultiply alpha if needed
     if (surface->cs == ColorSpace::ABGR8888S || surface->cs == ColorSpace::ARGB8888S) {
-        rasterUnpremultiply(surface);
+        if (fulldraw || dirtyRegion.deactivated()) {
+            rasterUnpremultiplySurface(surface);
+        } else {
+            // pixels outside the dirty regions already use straight alpha.
+            for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
+                for (auto& p : dirtyRegion.get(idx)) {
+                    for (auto y = p.yMin; y < p.yMax; ++y) {
+                        rasterUnpremultiply(surface->buf32 + surface->stride * uint32_t(y) + p.xMin, p.w());
+                    }
+                }
+            }
+            surface->premultiplied = false;
+        }
     }
-
-    dirtyRegion.clear();
-    fulldraw = false;
-
+    rendered = true;
     return true;
 }
 
@@ -373,6 +394,27 @@ bool SwRenderer::partial(bool disable)
     return dirtyRegion.deactivate(disable);
 }
 
+uint32_t SwRenderer::dirtyRegions() const
+{
+    return (fulldraw || dirtyRegion.deactivated()) ? 1 : dirtyRegion.count();
+}
+
+Result SwRenderer::dirtyRegions(Region* regions, uint32_t cnt) const
+{
+    if (fulldraw || dirtyRegion.deactivated()) {
+        *regions = {0, 0, int32_t(surface->w), int32_t(surface->h)};
+        return Result::Success;
+    }
+
+    for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
+        for (auto& p : dirtyRegion.get(idx)) {
+            *regions++ = p;
+            if (--cnt == 0) return Result::Success;
+        }
+    }
+
+    return Result::Success;
+}
 
 bool SwRenderer::renderImage(RenderData data)
 {
@@ -383,28 +425,20 @@ bool SwRenderer::renderImage(RenderData data)
     if (task->valid) {
         auto raster = [&](SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity) {
             if (bbox.invalid() || bbox.x() >= surface->w || bbox.y() >= surface->h) return true;
+            if (image.rle && image.rle->invalid()) return true;
 
-            //RLE Image
-            if (image.rle) {
-                if (image.rle->invalid()) return true;
-                if (image.direct) return rasterDirectRleImage(surface, image, bbox, opacity);
-                else if (image.scaled) return rasterScaledRleImage(surface, image, transform, bbox, opacity);
-                else {
-                    //create a intermediate buffer for rle clipping
-                    auto cmp = request(sizeof(pixel_t), false);
-                    cmp->compositor->method = MaskMethod::None;
-                    cmp->compositor->valid = true;
-                    cmp->compositor->image.rle = image.rle;
-                    rasterClear(cmp, bbox.x(), bbox.y(), bbox.w(), bbox.h());
-                    rasterTexmapPolygon(cmp, image, transform, bbox, 255);
-                    return rasterDirectRleImage(surface, cmp->compositor->image, bbox, opacity);
-                }
-            //Whole Image
-            } else {
-                if (image.direct) return rasterDirectImage(surface, image, bbox, opacity);
-                else if (image.scaled) return rasterScaledImage(surface, image, transform, bbox, opacity);
-                else return rasterTexmapPolygon(surface, image, transform, bbox, opacity);
-            }
+            if (image.method == SwImage::Method::Direct) return (image.rle ? rasterDirectRleImage : rasterDirectImage)(surface, image, bbox, opacity);
+            if (image.method == SwImage::Method::Scaled) return (image.rle ? rasterScaledRleImage : rasterScaledImage)(surface, task->scaler, bbox, opacity);
+            if (!image.rle) return rasterTexmapPolygon(surface, image, transform, bbox, opacity);
+
+            // create an intermediate buffer for RLE clipping.
+            auto cmp = request(sizeof(pixel_t), false);
+            cmp->compositor->method = MaskMethod::None;
+            cmp->compositor->valid = true;
+            cmp->compositor->image.rle = image.rle;
+            rasterClear(cmp, bbox.x(), bbox.y(), bbox.w(), bbox.h());
+            rasterTexmapPolygon(cmp, image, transform, bbox, 255);
+            return rasterDirectRleImage(surface, cmp->compositor->image, bbox, opacity);
         };
 
         //full scene or partial rendering
@@ -413,18 +447,17 @@ bool SwRenderer::renderImage(RenderData data)
         } else if (task->curBox.valid()) {
             for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
                 if (!dirtyRegion.partition(idx).intersected(task->curBox)) continue;
-                ARRAY_FOREACH(p, dirtyRegion.get(idx)) {
-                    if (task->curBox.max.x <= p->min.x) break;   //dirtyRegion is sorted in x order
-                    if (task->curBox.intersected(*p)) {
-                        auto bbox = RenderRegion::intersect(task->curBox, *p);
+                for (auto& p : dirtyRegion.get(idx)) {
+                    if (task->curBox.xMax <= p.xMin) break;  // dirtyRegion is sorted in x order
+                    if (task->curBox.intersected(p)) {
+                        auto bbox = RenderRegion::intersect(task->curBox, p);
                         raster(surface, task->image, task->transform, bbox, task->opacity);
                     }
                 }
             }
         }
     }
-    task->prvBox = task->curBox;
-    return true;
+    return task->complete();
 }
 
 
@@ -470,21 +503,20 @@ bool SwRenderer::renderShape(RenderData data)
         } else if (task->curBox.valid()) {
             for (int idx = 0; idx < RenderDirtyRegion::PARTITIONING; ++idx) {
                 if (!dirtyRegion.partition(idx).intersected(task->curBox)) continue;
-                ARRAY_FOREACH(p, dirtyRegion.get(idx)) {
-                    if (task->curBox.max.x <= p->min.x) break;   //dirtyRegion is sorted in x order
+                for (auto& p : dirtyRegion.get(idx)) {
+                    if (task->curBox.xMax <= p.xMin) break;  // dirtyRegion is sorted in x order
                     if (task->rshape->strokeFirst()) {
-                        if (task->rshape->stroke && task->curBox.intersected(*p)) stroke(task, surface, RenderRegion::intersect(task->curBox, *p));
-                        if (task->shape.bbox.intersected(*p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, *p));
+                        if (task->rshape->strk && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
+                        if (task->shape.bbox.intersected(p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, p));
                     } else {
-                        if (task->shape.bbox.intersected(*p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, *p));
-                        if (task->rshape->stroke && task->curBox.intersected(*p)) stroke(task, surface, RenderRegion::intersect(task->curBox, *p));
+                        if (task->shape.bbox.intersected(p)) fill(task, surface, RenderRegion::intersect(task->shape.bbox, p));
+                        if (task->rshape->strk && task->curBox.intersected(p)) stroke(task, surface, RenderRegion::intersect(task->curBox, p));
                     }
                 }
             }
         }
     }
-    task->prvBox = task->curBox;
-    return true;
+    return task->complete();
 }
 
 
@@ -495,52 +527,52 @@ bool SwRenderer::blend(BlendMethod method)
 
     switch (method) {
         case BlendMethod::Multiply:
-            surface->blender = opBlendMultiply;
+            surface->blender = blendMultiply;
             break;
         case BlendMethod::Screen:
-            surface->blender = opBlendScreen;
+            surface->blender = blendScreen;
             break;
         case BlendMethod::Overlay:
-            surface->blender = opBlendOverlay;
+            surface->blender = blendOverlay;
             break;
         case BlendMethod::Darken:
-            surface->blender = opBlendDarken;
+            surface->blender = blendDarken;
             break;
         case BlendMethod::Lighten:
-            surface->blender = opBlendLighten;
+            surface->blender = blendLighten;
             break;
         case BlendMethod::ColorDodge:
-            surface->blender = opBlendColorDodge;
+            surface->blender = blendColorDodge;
             break;
         case BlendMethod::ColorBurn:
-            surface->blender = opBlendColorBurn;
+            surface->blender = blendColorBurn;
             break;
         case BlendMethod::HardLight:
-            surface->blender = opBlendHardLight;
+            surface->blender = blendHardLight;
             break;
         case BlendMethod::SoftLight:
-            surface->blender = opBlendSoftLight;
+            surface->blender = blendSoftLight;
             break;
         case BlendMethod::Difference:
-            surface->blender = opBlendDifference;
+            surface->blender = blendDifference;
             break;
         case BlendMethod::Exclusion:
-            surface->blender = opBlendExclusion;
+            surface->blender = blendExclusion;
             break;
         case BlendMethod::Hue:
-            surface->blender = opBlendHue;
+            surface->blender = blendHue;
             break;
         case BlendMethod::Saturation:
-            surface->blender = opBlendSaturation;
+            surface->blender = blendSaturation;
             break;
         case BlendMethod::Color:
-            surface->blender = opBlendColor;
+            surface->blender = blendColor;
             break;
         case BlendMethod::Luminosity:
-            surface->blender = opBlendLuminosity;
+            surface->blender = blendLuminosity;
             break;
         case BlendMethod::Add:
-            surface->blender = opBlendAdd;
+            surface->blender = blendAdd;
             break;
         default:
             surface->blender = nullptr;
@@ -552,8 +584,7 @@ bool SwRenderer::blend(BlendMethod method)
 
 RenderRegion SwRenderer::region(RenderData data)
 {
-    if (data) return static_cast<SwTask*>(data)->bounds();
-    return {};
+    return data ? static_cast<SwTask*>(data)->bounds() : RenderRegion{};
 }
 
 
@@ -595,11 +626,10 @@ SwSurface* SwRenderer::request(int channelSize, bool square)
     }
 
     //Use cached data
-    ARRAY_FOREACH(p, compositors) {
-        auto cur = *p;
+    for (auto cur : compositors) {
         if (cur->compositor->valid && cur->compositor->image.channelSize == channelSize) {
             if (w == cur->w && h == cur->h) {
-                cmp = *p;
+                cmp = cur;
                 break;
             }
         }
@@ -614,7 +644,7 @@ SwSurface* SwRenderer::request(int channelSize, bool square)
         cmp->w = cmp->compositor->image.w = w;
         cmp->h = cmp->compositor->image.h = h;
         cmp->stride = cmp->compositor->image.stride = w;
-        cmp->compositor->image.direct = true;
+        cmp->compositor->image.method = SwImage::Method::Direct;
         cmp->compositor->valid = true;
         cmp->channelSize = cmp->compositor->image.channelSize = channelSize;
 
@@ -630,7 +660,7 @@ SwSurface* SwRenderer::request(int channelSize, bool square)
 
 RenderCompositor* SwRenderer::target(const RenderRegion& region, ColorSpace cs, CompositionFlag flags)
 {
-    auto bbox = RenderRegion::intersect(region, {{0, 0}, {int32_t(surface->w), int32_t(surface->h)}});
+    auto bbox = RenderRegion::intersect(region, {0, 0, int32_t(surface->w), int32_t(surface->h)});
     if (bbox.invalid()) return nullptr;
 
     auto cmp = request(CHANNEL_SIZE(cs), (flags & CompositionFlag::PostProcessing));
@@ -676,6 +706,7 @@ bool SwRenderer::endComposite(RenderCompositor* cmp)
 void SwRenderer::prepare(RenderEffect* effect, const Matrix& transform)
 {
     switch (effect->type) {
+        case SceneEffect::MotionBlur: effectMotionBlurUpdate(static_cast<RenderEffectMotionBlur*>(effect), transform); break;
         case SceneEffect::GaussianBlur: effectGaussianBlurUpdate(static_cast<RenderEffectGaussianBlur*>(effect), transform); break;
         case SceneEffect::DropShadow: effectDropShadowUpdate(static_cast<RenderEffectDropShadow*>(effect), transform); break;
         case SceneEffect::Fill: effectFillUpdate(static_cast<RenderEffectFill*>(effect)); break;
@@ -700,29 +731,25 @@ bool SwRenderer::bounds(RenderData data, Point* pt4, const Matrix& m)
 bool SwRenderer::intersectsShape(RenderData data, const RenderRegion& region)
 {
     auto task = static_cast<SwShapeTask*>(data);
-    task->done();
-
     if (!task->valid || !task->bounds().intersected(region)) return false;
     if (rleIntersect(task->shape.strokeRle, region)) return true;
-    return task->shape.rle ? rleIntersect(task->shape.rle, region): task->shape.fastTrack;
+    return task->shape.fastTrack || rleIntersect(task->shape.rle, region);
 }
 
 
 bool SwRenderer::intersectsImage(RenderData data, const RenderRegion& region)
 {
     auto task = static_cast<SwImageTask*>(data);
-    task->done();
-
     if (!task->valid || !task->bounds().intersected(region)) return false;
 
     //aabb & obb transformed image intersection
     auto rad = tvg::radian(task->transform);
     if (rad > 0.0f && rad < MATH_PI) {
         Point aabb[4];
-        aabb[0] = {(float)region.min.x, (float)region.min.y};
-        aabb[1] = {(float)region.max.x, (float)region.min.y};
-        aabb[2] = {(float)region.max.x, (float)region.max.y};
-        aabb[3] = {(float)region.min.x, (float)region.max.y};
+        aabb[0] = {(float)region.xMin, (float)region.yMin};
+        aabb[1] = {(float)region.xMax, (float)region.yMin};
+        aabb[2] = {(float)region.xMax, (float)region.yMax};
+        aabb[3] = {(float)region.xMin, (float)region.yMax};
 
         Point obb[4];
         obb[0] = Point{0.0f, 0.0f} * task->transform;
@@ -755,6 +782,7 @@ bool SwRenderer::intersectsImage(RenderData data, const RenderRegion& region)
 bool SwRenderer::region(RenderEffect* effect)
 {
     switch (effect->type) {
+        case SceneEffect::MotionBlur: return effectMotionBlurRegion(static_cast<RenderEffectMotionBlur*>(effect));
         case SceneEffect::GaussianBlur: return effectGaussianBlurRegion(static_cast<RenderEffectGaussianBlur*>(effect));
         case SceneEffect::DropShadow: return effectDropShadowRegion(static_cast<RenderEffectDropShadow*>(effect));
         default: return false;
@@ -771,10 +799,16 @@ bool SwRenderer::render(RenderCompositor* cmp, const RenderEffect* effect, bool 
         return false;
     }
 
-    //TODO: Support grayscale effects.
-    if (p->recoverSfc->channelSize != sizeof(uint32_t)) direct = false;
+    // TODO: support grayscale effects.
+    // TODO: apply blending, if any, during direct rendering
+    // any composition prevents direct rendering
+    auto masking = p->recoverCmp && p->recoverCmp->method != MaskMethod::None;
+    if (p->recoverSfc->channelSize != sizeof(uint32_t) || masking || p->recoverSfc->blender) direct = false;
     
     switch (effect->type) {
+        case SceneEffect::MotionBlur: {
+            return effectMotionBlur(p, request(surface->channelSize, true), static_cast<const RenderEffectMotionBlur*>(effect));
+        }
         case SceneEffect::GaussianBlur: {
             return effectGaussianBlur(p, request(surface->channelSize, true), static_cast<const RenderEffectGaussianBlur*>(effect));
         }
@@ -828,7 +862,7 @@ SwTask* SwRenderer::prepareCommon(SwTask* task, const Matrix& transform, const A
     if (task->disposed) return task;
 
     task->renderer = this;
-    task->clipBox = RenderRegion::intersect(vport, {{0, 0}, {int32_t(surface->w), int32_t(surface->h)}});
+    task->clipBox = RenderRegion::intersect(vport, {0, 0, int32_t(surface->w), int32_t(surface->h)});
     task->transform = transform;
     task->clips = clips;
     task->dirtyRegion = &dirtyRegion;
@@ -842,16 +876,14 @@ SwTask* SwRenderer::prepareCommon(SwTask* task, const Matrix& transform, const A
         tasks.push(task);
     }
 
-    //TODO: Failed threading them. It would be better if it's possible.
-    //See: https://github.com/thorvg/thorvg/issues/1409
-    //Guarantee composition targets get ready.
-    ARRAY_FOREACH(p, clips) {
-        static_cast<SwTask*>(*p)->done();
-    }
-
     if (task->ready(ready)) return task;
 
-    if (flags) TaskScheduler::request(task);
+    if (flags) {
+        for (auto& p : clips) {
+            task->depend(static_cast<Task*>(p));
+        }
+        TaskScheduler::request(task);
+    }
 
     return task;
 }
@@ -908,6 +940,7 @@ SwRenderer::SwRenderer(uint32_t threads, EngineOption op)
 #ifdef THORVG_OPENMP_SUPPORT
         omp_set_num_threads(threads);
 #endif
+        rasterInit();
         mpoolInit(threads);
         _rendererCnt = 0;
     }

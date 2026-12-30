@@ -22,9 +22,6 @@
 
 #include "tvgGlGpuBuffer.h"
 
-#include <math.h>
-#include <string.h>
-
 /************************************************************************/
 /* GlGpuBuffer Implementation                                           */
 /************************************************************************/
@@ -32,33 +29,16 @@
 static GLint _getGpuBufferAlign() 
 {
     static GLint offset = 0;
-
-    if (!offset)
-    {
+    if (!offset) {
         GL_CHECK(glGetIntegerv(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, &offset));
     }
-
     return offset;
 }
-
 
 void GlGpuBuffer::updateBufferData(Target target, uint32_t size, const void* data)
 {
     GL_CHECK(glBufferData(static_cast<uint32_t>(target), size, data, GL_STATIC_DRAW));
 }
-
-
-void GlGpuBuffer::bind(Target target)
-{
-    GL_CHECK(glBindBuffer(static_cast<uint32_t>(target), mGlBufferId));
-}
-
-
-void GlGpuBuffer::unbind(Target target)
-{
-    GL_CHECK(glBindBuffer(static_cast<uint32_t>(target), 0));
-}
-
 
 GlGpuBuffer::GlGpuBuffer()
 {
@@ -66,101 +46,49 @@ GlGpuBuffer::GlGpuBuffer()
     assert(mGlBufferId != 0);
 }
 
-
 GlGpuBuffer::~GlGpuBuffer()
 {
-    if (mGlBufferId)
-    {
-        GL_CHECK(glDeleteBuffers(1, &mGlBufferId));
-    }
+    GL_CHECK(glDeleteBuffers(1, &mGlBufferId));
 }
 
 /************************************************************************/
 /* GlStageBuffer Implementation                                         */
 /************************************************************************/
 
-GlStageBuffer::GlStageBuffer() : mVao(0), mGpuBuffer(), mGpuAuxBuffer(), mGpuIndexBuffer()
+GlStageBuffer::GlStageBuffer()
 {
     GL_CHECK(glGenVertexArrays(1, &mVao));
 }
 
-
 GlStageBuffer::~GlStageBuffer()
 {
-    if (mVao) {
-        glDeleteVertexArrays(1, &mVao);
-        mVao = 0;
-    }
+    glDeleteVertexArrays(1, &mVao);
 }
 
+uint32_t GlStageBuffer::reserve(Array<uint8_t>& buffer, uint32_t size, void** dst)
+{
+    auto offset = buffer.count;
+    if (buffer.reserved - offset < size) buffer.grow(max(size, buffer.reserved));
+    *dst = buffer.data + offset;
+    buffer.count += size;
+    return offset;
+}
 
-uint32_t GlStageBuffer::push(void *data, uint32_t size, bool alignGpuOffset)
+uint32_t GlStageBuffer::push(Array<uint8_t>& buffer, const void* data, uint32_t size)
 {
     void* dst = nullptr;
-    auto offset = reserve(size, &dst, alignGpuOffset);
+    auto offset = reserve(buffer, size, &dst);
     if (size > 0) memcpy(dst, data, size);
     return offset;
 }
 
-uint32_t GlStageBuffer::pushAux(void* data, uint32_t size)
-{
-    void* dst = nullptr;
-    auto offset = reserveAux(size, &dst);
-    if (size > 0) memcpy(dst, data, size);
-    return offset;
-}
-
-uint32_t GlStageBuffer::pushIndex(void* data, uint32_t size)
-{
-    void* dst = nullptr;
-    auto offset = reserveIndex(size, &dst);
-    if (size > 0) memcpy(dst, data, size);
-    return offset;
-}
-
-uint32_t GlStageBuffer::reserve(uint32_t size, void** dst, bool alignGpuOffset)
+uint32_t GlStageBuffer::push(void* data, uint32_t size, bool alignGpuOffset)
 {
     if (alignGpuOffset) alignOffset(size);
-
-    auto offset = mStageBuffer.count;
-    if (this->mStageBuffer.reserved - this->mStageBuffer.count < size) {
-        this->mStageBuffer.grow(max(size, this->mStageBuffer.reserved));
-    }
-
-    *dst = this->mStageBuffer.data + offset;
-    this->mStageBuffer.count += size;
-
-    return offset;
+    return push(mStageBuffer, data, size);
 }
 
-uint32_t GlStageBuffer::reserveAux(uint32_t size, void** dst)
-{
-    auto offset = mAuxBuffer.count;
-    if (this->mAuxBuffer.reserved - this->mAuxBuffer.count < size) {
-        this->mAuxBuffer.grow(max(size, this->mAuxBuffer.reserved));
-    }
-
-    *dst = this->mAuxBuffer.data + offset;
-    this->mAuxBuffer.count += size;
-
-    return offset;
-}
-
-uint32_t GlStageBuffer::reserveIndex(uint32_t size, void** dst)
-{
-    auto offset = mIndexBuffer.count;
-    if (this->mIndexBuffer.reserved - this->mIndexBuffer.count < size) {
-        this->mIndexBuffer.grow(max(size, this->mIndexBuffer.reserved));
-    }
-
-    *dst = this->mIndexBuffer.data + offset;
-    this->mIndexBuffer.count += size;
-
-    return offset;
-}
-
-
-bool GlStageBuffer::flushToGPU()
+bool GlStageBuffer::flushToGPU(GlStateCache& state)
 {
     if ((mStageBuffer.empty() && mAuxBuffer.empty()) || mIndexBuffer.empty()) {
         mStageBuffer.clear();
@@ -169,21 +97,20 @@ bool GlStageBuffer::flushToGPU()
         return false;
     }
 
+    state.bindVertexArray(mVao);
+
     if (!mStageBuffer.empty()) {
-        mGpuBuffer.bind(GlGpuBuffer::Target::ARRAY_BUFFER);
+        state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ARRAY_BUFFER), mGpuBuffer.getBufferId());
         mGpuBuffer.updateBufferData(GlGpuBuffer::Target::ARRAY_BUFFER, mStageBuffer.count, mStageBuffer.data);
-        mGpuBuffer.unbind(GlGpuBuffer::Target::ARRAY_BUFFER);
     }
 
     if (!mAuxBuffer.empty()) {
-        mGpuAuxBuffer.bind(GlGpuBuffer::Target::ARRAY_BUFFER);
+        state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ARRAY_BUFFER), mGpuAuxBuffer.getBufferId());
         mGpuAuxBuffer.updateBufferData(GlGpuBuffer::Target::ARRAY_BUFFER, mAuxBuffer.count, mAuxBuffer.data);
-        mGpuAuxBuffer.unbind(GlGpuBuffer::Target::ARRAY_BUFFER);
     }
 
-    mGpuIndexBuffer.bind(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER);
+    state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER), mGpuIndexBuffer.getBufferId());
     mGpuIndexBuffer.updateBufferData(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER, mIndexBuffer.count, mIndexBuffer.data);
-    mGpuIndexBuffer.unbind(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER);
 
     mStageBuffer.clear();
     mAuxBuffer.clear();
@@ -192,47 +119,30 @@ bool GlStageBuffer::flushToGPU()
     return true;
 }
 
-
-void GlStageBuffer::bind()
+void GlStageBuffer::bind(GlStateCache& state)
 {
-    glBindVertexArray(mVao);
-    mGpuBuffer.bind(GlGpuBuffer::Target::ARRAY_BUFFER);
-    mGpuBuffer.bind(GlGpuBuffer::Target::UNIFORM_BUFFER);
-    mGpuIndexBuffer.bind(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER);
+    state.bindVertexArray(mVao);
+    state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ARRAY_BUFFER), mGpuBuffer.getBufferId());
+    state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER), mGpuIndexBuffer.getBufferId());
 }
 
-
-void GlStageBuffer::unbind()
+void GlStageBuffer::unbind(GlStateCache& state)
 {
-    glBindVertexArray(0);
-    mGpuBuffer.unbind(GlGpuBuffer::Target::ARRAY_BUFFER);
-    mGpuBuffer.unbind(GlGpuBuffer::Target::UNIFORM_BUFFER);
-    mGpuIndexBuffer.unbind(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER);
-}
-
-
-GLuint GlStageBuffer::getBufferId()
-{
-    return mGpuBuffer.getBufferId();
-}
-
-GLuint GlStageBuffer::getAuxBufferId()
-{
-    return mGpuAuxBuffer.getBufferId();
+    state.bindVertexArray(mVao);
+    state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ARRAY_BUFFER), 0);
+    GL_CHECK(glBindBuffer(GL_UNIFORM_BUFFER, 0));
+    state.bindBuffer(static_cast<uint32_t>(GlGpuBuffer::Target::ELEMENT_ARRAY_BUFFER), 0);
+    state.bindVertexArray(0);
 }
 
 void GlStageBuffer::alignOffset(uint32_t size)
 {
     uint32_t alignment = _getGpuBufferAlign();
-
     if (mStageBuffer.count % alignment == 0) return;
 
-
     uint32_t offset = alignment - mStageBuffer.count % alignment;
-
     if (mStageBuffer.count + offset + size > mStageBuffer.reserved) {
         mStageBuffer.grow(max(offset + size, mStageBuffer.reserved));
     }
-
     mStageBuffer.count += offset;
 }

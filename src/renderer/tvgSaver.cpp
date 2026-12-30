@@ -30,22 +30,29 @@
     #include "tvgGifSaver.h"
 #endif
 
+#ifdef THORVG_PNG_SAVER_SUPPORT
+#include "tvgPngSaver.h"
+#endif
+
 /************************************************************************/
 /* Internal Class Implementation                                        */
 /************************************************************************/
 
-struct Saver::Impl
+#define IMPL static_cast<SaverImpl*>(this)
+
+Saver::Saver() = default;
+
+struct SaverImpl : Saver
 {
     SaveModule* saveModule = nullptr;
     Paint* bg = nullptr;
 
-    ~Impl()
+    ~SaverImpl()
     {
         delete(saveModule);
         if (bg) bg->unref();
     }
 };
-
 
 static SaveModule* _find(FileType type)
 {
@@ -53,6 +60,12 @@ static SaveModule* _find(FileType type)
         case FileType::Gif: {
 #ifdef THORVG_GIF_SAVER_SUPPORT
             return new GifSaver;
+#endif
+            break;
+        }
+        case FileType::Png: {
+#ifdef THORVG_PNG_SAVER_SUPPORT
+            return new PngSaver;
 #endif
             break;
         }
@@ -68,6 +81,10 @@ static SaveModule* _find(FileType type)
             format = "GIF";
             break;
         }
+        case FileType::Png: {
+            format = "PNG";
+            break;
+        }
         default: {
             format = "???";
             break;
@@ -78,66 +95,54 @@ static SaveModule* _find(FileType type)
     return nullptr;
 }
 
-
 static SaveModule* _find(const char* filename)
 {
     auto ext = fileext(filename);
-    if (ext && !strcmp(ext, "gif")) return _find(FileType::Gif);
+    if (!ext) return nullptr;
+    if (!strcmp(ext, "gif")) return _find(FileType::Gif);
+    if (!strcmp(ext, "png")) return _find(FileType::Png);
     return nullptr;
 }
-
 
 /************************************************************************/
 /* External Class Implementation                                        */
 /************************************************************************/
-
-Saver::Saver() : pImpl(new Impl())
-{
-}
-
-
-Saver::~Saver()
-{
-    delete(pImpl);
-}
-
 
 Result Saver::save(Paint* paint, const char* filename, uint32_t quality) noexcept
 {
     if (!paint) return Result::InvalidArguments;
 
     //Already on saving another resource.
-    if (pImpl->saveModule) {
+    if (IMPL->saveModule) {
         Paint::rel(paint);
         return Result::InsufficientCondition;
     }
 
+    auto ret = Result::NonSupport;
+
     if (auto saveModule = _find(filename)) {
-        if (saveModule->save(paint, pImpl->bg, filename, quality)) {
-            pImpl->saveModule = saveModule;
+        ret = saveModule->save(paint, IMPL->bg, filename, quality);
+        if (ret == Result::Success) {
+            IMPL->saveModule = saveModule;
             return Result::Success;
         } else {
-            Paint::rel(paint);
             delete(saveModule);
-            return Result::Unknown;
         }
     }
     Paint::rel(paint);
-    return Result::NonSupport;
+    return ret;
 }
-
 
 Result Saver::background(Paint* paint) noexcept
 {
     if (!paint) return Result::InvalidArguments;
 
-    if (pImpl->bg) pImpl->bg->unref();
+    if (IMPL->bg) IMPL->bg->unref();
     paint->ref();
-    pImpl->bg = paint;
+    IMPL->bg = paint;
 
     return Result::Success;
 }
-
 
 Result Saver::save(Animation* animation, const char* filename, uint32_t quality, uint32_t fps) noexcept
 {
@@ -152,38 +157,37 @@ Result Saver::save(Animation* animation, const char* filename, uint32_t quality,
     }
 
     //Already on saving another resource.
-    if (pImpl->saveModule) {
+    if (IMPL->saveModule) {
         if (remove) delete(animation);
         return Result::InsufficientCondition;
     }
 
+    auto ret = Result::NonSupport;
+
     if (auto saveModule = _find(filename)) {
-        if (saveModule->save(animation, pImpl->bg, filename, quality, fps)) {
-            pImpl->saveModule = saveModule;
+        ret = saveModule->save(animation, IMPL->bg, filename, quality, fps);
+        if (ret == Result::Success) {
+            IMPL->saveModule = saveModule;
             return Result::Success;
         } else {
-            if (remove) delete(animation);
             delete(saveModule);
-            return Result::Unknown;
         }
     }
     if (remove) delete(animation);
-    return Result::NonSupport;
+    return ret;
 }
-
 
 Result Saver::sync() noexcept
 {
-    if (!pImpl->saveModule) return Result::InsufficientCondition;
-    pImpl->saveModule->close();
-    delete(pImpl->saveModule);
-    pImpl->saveModule = nullptr;
+    if (!IMPL->saveModule) return Result::InsufficientCondition;
+    IMPL->saveModule->close();
+    delete(IMPL->saveModule);
+    IMPL->saveModule = nullptr;
 
     return Result::Success;
 }
 
-
 Saver* Saver::gen() noexcept
 {
-    return new Saver;
+    return new SaverImpl;
 }

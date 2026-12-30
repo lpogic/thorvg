@@ -1,4 +1,9 @@
-## Project Lead
+# Contributors
+
+- For definitions and responsibilities of each project role, see [Roles & Responsibilities](https://github.com/thorvg/thorvg/wiki/Roles-&-Responsibilities).
+- For reviewers by module, see [CODEOWNERS](https://github.com/thorvg/thorvg/blob/main/CODEOWNERS).
+
+## Project Lead & Maintainer
 - Hermet Park @hermet
 
 ## Core Contributors
@@ -10,6 +15,8 @@
 - Jinny You @tinyjin
 - Jay WenJie @wenjieshen
 - SoonGeon Noh @Nor-s
+- Abdelrahman Ashraf @theashraf
+- Benjamin Halko @BenjaminHalko
 
 ## Contributors
 - Prudhvi Raj Vasireddi @prudhvirajv
@@ -35,7 +42,6 @@
 - Lorcán Mc Donagh @lmdsp
 - Lucas Niu @fall2019
 - Francisco Ramírez @franramirez688
-- Abdelrahman Ashraf @theashraf
 - Neo Xu @XuNeo
 - Thaddeus Crews @Repiteo
 - Josh Soref @jsoref
@@ -45,7 +51,6 @@
 - Marcin Baszczewski @baszczewski
 - Fabian Blatz @faxe1008
 - Jakub Marcowski @Chubercik
-- Benjamin Halko @BenjaminHalko
 - Benson Muite @bkmgit
 - kkocdko @kkocdko
 - Giseong Ji @jiggyjiggy
@@ -60,3 +65,21 @@
 - Jongmin Kim @jmkim
 - Andrew X @LizzaM1net
 - Geordie Jay @ephemer
+- Weihang Ding @xiaozhuai
+- Duram Kim @alpakaDurumi
+- Hoyang Tsai @hoyangtsai
+- DaHee Chae @chae-dahee
+- Sunyong Jeong @jeongsunyong
+- Park Sung Jun @J-unStiN
+- Yoonseok Kang @DaengDo
+- Ralf Preininger @rpreininger
+- Daniel Brát @LonerDan
+- Mao Shengrong @suda-morris
+- Alexander Musienko @dnepromell
+- Mikhail Teterin @UnitedMarsupials
+- Malvis Light @LightSideMeowshop
+- Naail Abdul Rahman @kudanai
+- TipicoDev @TipicoDev
+- Asish Kumar @officialasishkumar
+- Robert Senatorov @rsenatorov
+- Jose Narvaez @goyox86

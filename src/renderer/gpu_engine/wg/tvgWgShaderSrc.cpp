@@ -28,7 +28,7 @@
 //************************************************************************
 
 const char* cShaderSrc_Stencil = R"(
-struct VertexInput { @location(0) position: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position: vec4f };
 
 @group(0) @binding(0) var<uniform> uViewMat  : mat4x4f;
@@ -36,7 +36,8 @@ struct VertexOutput { @builtin(position) position: vec4f };
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     return out;
 }
 
@@ -51,7 +52,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Depth = R"(
-struct VertexInput { @location(0) position: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position: vec4f };
 
 @group(0) @binding(0) var<uniform> uViewMat  : mat4x4f;
@@ -60,7 +61,8 @@ struct VertexOutput { @builtin(position) position: vec4f };
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.position.z = uDepth;
     return out;
 }
@@ -76,7 +78,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Solid = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) color: vec4f };
+struct VertexInput { @location(0) position: vec2f, @location(1) color: vec4f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position: vec4f, @location(0) color: vec4f };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
@@ -84,7 +86,8 @@ struct VertexOutput { @builtin(position) position: vec4f, @location(0) color: ve
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.color = in.color;
     return out;
 }
@@ -102,10 +105,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Linear = R"(
-struct VertexInput { @location(0) position: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position : vec4f, @location(0) vGradCoord : vec4f };
 struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
-struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
 
 // uniforms
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
@@ -116,7 +119,8 @@ struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
     return out;
 }
@@ -139,10 +143,10 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Radial = R"(
-struct VertexInput { @location(0) position: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position : vec4f, @location(0) vGradCoord : vec4f };
 struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
-struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
 @group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
@@ -152,7 +156,8 @@ struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
     return out;
 }
@@ -163,6 +168,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     let d0 = in.vGradCoord.xy - uPaintSettings.gradient.coords.xy;
     let d1 = uPaintSettings.gradient.coords.xy - uPaintSettings.gradient.focal.xy;
     let r0 = uPaintSettings.gradient.coords.z;
+    if (r0 == 0.0) {
+        let color = textureLoad(uTextureGrad, vec2<i32>(textureDimensions(uTextureGrad)) - vec2<i32>(1), 0);
+        let alpha = color.a * uPaintSettings.options.a;
+        return vec4f(color.rgb * alpha, alpha);
+    }
     let rd = uPaintSettings.gradient.focal.z - uPaintSettings.gradient.coords.z;
     let a = 1.0*dot(d1, d1) - 1.0*rd*rd;
     let b = 2.0*dot(d0, d1) - 2.0*r0*rd;
@@ -178,11 +188,63 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 )";
 
 //************************************************************************
+// graphics shader source: conic normal blend
+// Linear, radial, and conic shaders, including custom blends, all sample
+// the 512 x 1 RGBA8 color maps defined by WgShaderTypeGradientData.
+//************************************************************************
+
+const char* cShaderSrc_Conic = R"(
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position : vec4f, @location(0) vGradCoord : vec4f };
+struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
+
+@group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
+@group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
+@group(2) @binding(0) var uSamplerGrad : sampler;
+@group(2) @binding(1) var uTextureGrad : texture_2d<f32>;
+
+const GRADIENT_SIZE: f32 = 512.0;
+const INV_TAU: f32 = 0.15915494309189535;
+
+@vertex
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
+    out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4f {
+    let pos = in.vGradCoord.xy;
+    let width = fwidth(pos.y);
+    var Sc: vec4f;
+    if (pos.x >= 0.0 && abs(pos.y) < 0.5 * width) {
+        let first = textureLoad(uTextureGrad, vec2<i32>(0, 0), 0);
+        let last = textureLoad(uTextureGrad, vec2<i32>(i32(GRADIENT_SIZE) - 1, 0), 0);
+        let coverage = pos.y / width + 0.5;
+        // Mix coverage after premultiplication so transparent stops cannot tint the seam.
+        Sc = mix(vec4f(last.rgb * last.a, last.a), vec4f(first.rgb * first.a, first.a), coverage);
+    } else {
+        let t = fract(atan2(pos.y, pos.x) * INV_TAU);
+        let u = (t * (GRADIENT_SIZE - 1.0) + 0.5) / GRADIENT_SIZE;
+        // Explicit LOD avoids an anisotropic footprint across the wrapped seam coordinate.
+        let color = textureSampleLevel(uTextureGrad, uSamplerGrad, vec2f(u, 0.5), 0.0);
+        Sc = vec4f(color.rgb * color.a, color.a);
+    }
+    let So = uPaintSettings.options.a;
+    return Sc * So;
+}
+)";
+
+//************************************************************************
 // graphics shader source: image normal blend
 //************************************************************************
 
 const char* cShaderSrc_Image = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f, @location(2) adjust: vec4f };
 struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord: vec2f };
 struct PaintSettings { options: vec4f };
 
@@ -194,7 +256,8 @@ struct PaintSettings { options: vec4f };
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    out.position = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vTexCoord = in.texCoord;
     return out;
 }
@@ -203,7 +266,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     var Sc: vec4f = textureSample(uTextureView, uSampler, in.vTexCoord.xy);
     let So: f32 = uPaintSettings.options.a;
-    return vec4f(Sc.rgb * Sc.a * So, Sc.a * So);
+    return vec4f(Sc.rgb * So, Sc.a * So);
 };
 )";
 
@@ -239,20 +302,18 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Solid_Blend = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) color: vec4f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vColor: vec4f, @location(1) vScrCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(1) color: vec4f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vColor: vec4f };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
-@group(1) @binding(0) var uSamplerDst : sampler;
 @group(1) @binding(1) var uTextureDst : texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
-    out.position = pos;
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vColor = in.color;
-    out.vScrCoord = vec2f(0.5 + pos.x * 0.5, 0.5 - pos.y * 0.5);
     return out;
 }
 
@@ -260,7 +321,7 @@ struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
 fn getFragData(in: VertexOutput) -> FragData {
     // get source data
     let colorSrc = in.vColor;
-    let colorDst = textureSample(uTextureDst, uSamplerDst, in.vScrCoord.xy);
+    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
     // fill fragment data
     var data: FragData;
     data.Sc = colorSrc.rgb;
@@ -277,81 +338,63 @@ fn postProcess(d: FragData, R: vec4f) -> vec4f { return R; };
 )";
 
 const char* cShaderSrc_Linear_Blend = R"(
-struct VertexInput { @location(0) position: vec2f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vGradCoord : vec4f, @location(1) vScrCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vGradCoord : vec4f };
 struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
-struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
 @group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
 @group(2) @binding(0) var uSamplerGrad : sampler;
 @group(2) @binding(1) var uTextureGrad : texture_2d<f32>;
-@group(3) @binding(0) var uSamplerDst : sampler;
 @group(3) @binding(1) var uTextureDst : texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
-    out.position = pos;
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
-    out.vScrCoord = vec2f(0.5 + pos.x * 0.5, 0.5 - pos.y * 0.5);
     return out;
 }
 
-struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
-fn getFragData(in: VertexOutput) -> FragData {
+fn getGradientColor(in: VertexOutput) -> vec4f {
     // get source data
     let pos = in.vGradCoord.xy;
     let st = uPaintSettings.gradient.coords.xy;
     let ed = uPaintSettings.gradient.coords.zw;
     let ba = ed - st;
     let t = dot(pos - st, ba) / dot(ba, ba);
-    let colorSrc = textureSample(uTextureGrad, uSamplerGrad, vec2f(t, 0.5));
-    let colorDst = textureSample(uTextureDst, uSamplerDst, in.vScrCoord.xy);
-    // fill fragment data
-    var data: FragData;
-    data.Sc = colorSrc.rgb;
-    data.Sa = colorSrc.a;
-    data.So = uPaintSettings.options.a;
-    data.Dc = colorDst.rgb;
-    data.Da = colorDst.a;
-    data.Sc = mix(data.Dc, data.Sc, data.Sa * data.So);
-    data.Sa = mix(data.Da,     1.0, data.Sa * data.So);
-    return data;
-};
-
-fn postProcess(d: FragData, R: vec4f) -> vec4f { return R; };
+    return textureSample(uTextureGrad, uSamplerGrad, vec2f(t, 0.5));
+}
 )";
 
 const char* cShaderSrc_Radial_Blend = R"(
-struct VertexInput { @location(0) position: vec2f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vGradCoord : vec4f, @location(1) vScrCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vGradCoord : vec4f };
 struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
-struct PaintSettings { options: vec4f, color: vec4f, gradient: GradSettings };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
 @group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
 @group(2) @binding(0) var uSamplerGrad : sampler;
 @group(2) @binding(1) var uTextureGrad : texture_2d<f32>;
-@group(3) @binding(0) var uSamplerDst : sampler;
 @group(3) @binding(1) var uTextureDst : texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
-    out.position = pos;
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
-    out.vScrCoord = vec2f(0.5 + pos.x * 0.5, 0.5 - pos.y * 0.5);
     return out;
 }
 
-struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
-fn getFragData(in: VertexOutput) -> FragData {
+fn getGradientColor(in: VertexOutput) -> vec4f {
     let d0 = in.vGradCoord.xy - uPaintSettings.gradient.coords.xy;
     let d1 = uPaintSettings.gradient.coords.xy - uPaintSettings.gradient.focal.xy;
     let r0 = uPaintSettings.gradient.coords.z;
+    if (r0 == 0.0) { return textureLoad(uTextureGrad, vec2<i32>(textureDimensions(uTextureGrad)) - vec2<i32>(1), 0); }
     let rd = uPaintSettings.gradient.focal.z - uPaintSettings.gradient.coords.z;
     let a = 1.0*dot(d1, d1) - 1.0*rd*rd;
     let b = 2.0*dot(d0, d1) - 2.0*r0*rd;
@@ -360,42 +403,93 @@ fn getFragData(in: VertexOutput) -> FragData {
     var t = 0.0;
     if (d >= 0) { t = min(1.0, (-b + sqrt(d))/(2*a)); }
     if ((c > 0) && (t >= 1.0)) { t = 0.0; }
-    let colorSrc = textureSample(uTextureGrad, uSamplerGrad, vec2f(1.0 - t, 0.5));
-    let colorDst = textureSample(uTextureDst, uSamplerDst, in.vScrCoord.xy);
-    // fill fragment data
+    return textureSample(uTextureGrad, uSamplerGrad, vec2f(1.0 - t, 0.5));
+}
+)";
+
+const char* cShaderSrc_Conic_Blend = R"(
+struct VertexInput { @location(0) position: vec2f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vGradCoord : vec4f };
+struct GradSettings  { transform: mat4x4f, coords: vec4f, focal: vec4f };
+struct PaintSettings { options: vec4f, gradient: GradSettings };
+
+@group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
+@group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
+@group(2) @binding(0) var uSamplerGrad : sampler;
+@group(2) @binding(1) var uTextureGrad : texture_2d<f32>;
+@group(3) @binding(1) var uTextureDst : texture_2d<f32>;
+
+const GRADIENT_SIZE: f32 = 512.0;
+const INV_TAU: f32 = 0.15915494309189535;
+
+@vertex
+fn vs_main(in: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
+    out.vGradCoord = uPaintSettings.gradient.transform * vec4f(in.position.xy, 0.0, 1.0);
+    return out;
+}
+
+fn getGradientColor(in: VertexOutput) -> vec4f {
+    let pos = in.vGradCoord.xy;
+    let width = fwidth(pos.y);
+    if (pos.x >= 0.0 && abs(pos.y) < 0.5 * width) {
+        let first = textureLoad(uTextureGrad, vec2<i32>(0, 0), 0);
+        let last = textureLoad(uTextureGrad, vec2<i32>(i32(GRADIENT_SIZE) - 1, 0), 0);
+        let coverage = pos.y / width + 0.5;
+        // Mix coverage after premultiplication so transparent stops cannot tint the seam.
+        let color = mix(vec4f(last.rgb * last.a, last.a), vec4f(first.rgb * first.a, first.a), coverage);
+        return vec4f(color.rgb / select(color.a, 1.0, color.a == 0.0), color.a);
+    }
+    let t = fract(atan2(pos.y, pos.x) * INV_TAU);
+    let u = (t * (GRADIENT_SIZE - 1.0) + 0.5) / GRADIENT_SIZE;
+    // Explicit LOD avoids an anisotropic footprint across the wrapped seam coordinate.
+    return textureSampleLevel(uTextureGrad, uSamplerGrad, vec2f(u, 0.5), 0.0);
+}
+)";
+
+const char* cShaderSrc_Gradient_Blend = R"(
+fn getFragData(in: VertexOutput) -> FragData {
+    let colorSrc = getGradientColor(in);
+    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
     var data: FragData;
     data.Sc = colorSrc.rgb;
-    data.Sa = colorSrc.a;
-    data.So = uPaintSettings.options.a;
-    data.Dc = colorDst.rgb;
-    data.Da = colorDst.a;
-    data.Sc = mix(data.Dc, data.Sc, data.Sa * data.So);
-    data.Sa = mix(data.Da,     1.0, data.Sa * data.So);
+    data.Sa = colorSrc.a * uPaintSettings.options.a;
+    data.Dc = colorDst.rgb / select(colorDst.a, 1.0, colorDst.a == 0.0);
+    data.Da = 1.0;
+    data.backdrop = colorDst;
     return data;
-};
+}
+)";
 
-fn postProcess(d: FragData, R: vec4f) -> vec4f { return R; };
+// W3C blending uses straight colors. Da = 1 evaluates only the blend function;
+// postProcess applies source-over with the original premultiplied backdrop.
+const char* cShaderSrc_BlendSourceOver = R"(
+struct FragData { Sc: vec3f, Sa: f32, Dc: vec3f, Da: f32, backdrop: vec4f };
+fn postProcess(d: FragData, R: vec4f) -> vec4f {
+    let Da = d.backdrop.a;
+    return vec4f(mix(d.Sc, R.rgb, Da) * d.Sa + d.backdrop.rgb * (1.0 - d.Sa), d.Sa + Da * (1.0 - d.Sa));
+}
 )";
 
 const char* cShaderSrc_Image_Blend = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord : vec2f, @location(1) vScrCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f, @location(2) adjust: vec4f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord : vec2f };
 struct PaintSettings { options: vec4f };
 
 @group(0) @binding(0) var<uniform> uViewMat : mat4x4f;
 @group(1) @binding(0) var<uniform> uPaintSettings : PaintSettings;
 @group(2) @binding(0) var uSamplerSrc : sampler;
 @group(2) @binding(1) var uTextureSrc : texture_2d<f32>;
-@group(3) @binding(0) var uSamplerDst : sampler;
 @group(3) @binding(1) var uTextureDst : texture_2d<f32>;
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     let pos = uViewMat * vec4f(in.position.xy, 0.0, 1.0);
-    out.position = pos;
+    out.position = vec4f(pos.xy * in.adjust.xy + in.adjust.zw * pos.w, pos.zw);
     out.vTexCoord = in.texCoord;
-    out.vScrCoord = vec2f(0.5 + pos.x * 0.5, 0.5 - pos.y * 0.5);
     return out;
 }
 
@@ -403,7 +497,7 @@ struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
 fn getFragData(in: VertexOutput) -> FragData {
     // get source data
     let colorSrc = textureSample(uTextureSrc, uSamplerSrc, in.vTexCoord.xy);
-    let colorDst = textureSample(uTextureDst, uSamplerDst, in.vScrCoord.xy);
+    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
     // fill fragment data
     var data: FragData;
     data.Sc = colorSrc.rgb;
@@ -421,11 +515,10 @@ fn postProcess(d: FragData, R: vec4f) -> vec4f { return mix(vec4(d.Dc, d.Da), R,
 
 const char* cShaderSrc_Scene_Blend = R"(
 struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) vScrCoord: vec2f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) vTexCoord: vec2f };
 
 @group(0) @binding(0) var uSamplerSrc : sampler;
 @group(0) @binding(1) var uTextureSrc : texture_2d<f32>;
-@group(1) @binding(0) var uSamplerDst : sampler;
 @group(1) @binding(1) var uTextureDst : texture_2d<f32>;
 @group(2) @binding(0) var<uniform> So : f32;
 
@@ -433,15 +526,15 @@ struct VertexOutput { @builtin(position) position: vec4f, @location(0) vScrCoord
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.position = vec4f(in.position.xy, 0.0, 1.0);
-    out.vScrCoord = in.texCoord;
+    out.vTexCoord = in.texCoord;
     return out;
 }
 
 struct FragData { Sc: vec3f, Sa: f32, So: f32, Dc: vec3f, Da: f32 };
 fn getFragData(in: VertexOutput) -> FragData {
     // get source data
-    let colorSrc = textureSample(uTextureSrc, uSamplerSrc, in.vScrCoord.xy);
-    let colorDst = textureSample(uTextureDst, uSamplerDst, in.vScrCoord.xy);
+    let colorSrc = textureSample(uTextureSrc, uSamplerSrc, in.vTexCoord.xy);
+    let colorDst = textureLoad(uTextureDst, vec2i(in.position.xy), 0);
     // fill fragment data
     var data: FragData;
     data.Sc = min(vec3f(1.0, 1.0, 1.0), colorSrc.rgb / select(colorSrc.a, 1.0, (colorSrc.a == 0.0) || (colorSrc.a == 1.0)));
@@ -454,6 +547,7 @@ fn getFragData(in: VertexOutput) -> FragData {
 fn postProcess(d: FragData, R: vec4f) -> vec4f { return mix(vec4(d.Dc, d.Da), R, d.Sa * So); };
 )";
 
+// Keep the target luminance when clipping to avoid cancellation at black and white.
 const char* cShaderSrc_BlendFuncs = R"(
 const One = vec3f(1.0, 1.0, 1.0);
 
@@ -461,7 +555,7 @@ const LUM_W = vec3f(0.3, 0.59, 0.11);
 
 fn setLum(colorIn: vec3f, l: f32) -> vec3f {
     var color = colorIn + vec3f(l - dot(colorIn, LUM_W));
-    let ll = dot(color, LUM_W);
+    let ll = l;
     let n = min(color.r, min(color.g, color.b));
     let x = max(color.r, max(color.g, color.b));
 
@@ -479,23 +573,10 @@ fn sat(color: vec3f) -> f32 {
 };
 
 fn setSat(colorIn: vec3f, s: f32) -> vec3f {
-    let rMin = step(colorIn.r, colorIn.g) * step(colorIn.r, colorIn.b);
-    let gMin = (1.0 - rMin) * step(colorIn.g, colorIn.r) * step(colorIn.g, colorIn.b);
-    let minMask = vec3f(rMin, gMin, 1.0 - rMin - gMin);
-
-    let bMax = step(colorIn.r, colorIn.b) * step(colorIn.g, colorIn.b);
-    let gMax = (1.0 - bMax) * step(colorIn.r, colorIn.g) * step(colorIn.b, colorIn.g);
-    let maxMask = vec3f(1.0 - bMax - gMax, gMax, bMax);
-    let midMask = vec3f(1.0) - minMask - maxMask;
-
-    let cMin = dot(colorIn, minMask);
-    let cMid = dot(colorIn, midMask);
-    let cMax = dot(colorIn, maxMask);
-    let delta = cMax - cMin;
-    let deltaMask = sign(delta);
-    let scale = deltaMask * s / max(delta, 1e-6);
-
-    return maxMask * vec3f(s * deltaMask) + midMask * vec3f((cMid - cMin) * scale);
+    let n = min(colorIn.r, min(colorIn.g, colorIn.b));
+    let x = max(colorIn.r, max(colorIn.g, colorIn.b));
+    if (x > n) { return (colorIn - vec3f(n)) * (s / (x - n)); }
+    return vec3f(0.0);
 };
 
 @fragment
@@ -516,12 +597,6 @@ fn fs_main_Multiply(in: VertexOutput) -> @location(0) vec4f {
 }
 
 
-@fragment
-fn fs_main_Screen(in: VertexOutput) -> @location(0) vec4f {
-    let d: FragData = getFragData(in);
-    let Rc = d.Sc + d.Dc - d.Sc * d.Dc;
-    return postProcess(d, vec4f(Rc, 1.0));
-}
 
 @fragment
 fn fs_main_Overlay(in: VertexOutput) -> @location(0) vec4f {
@@ -561,9 +636,10 @@ fn fs_main_ColorDodge(in: VertexOutput) -> @location(0) vec4f {
     var Rc = d.Sc;
     if (d.Da > 0.0) {
         let Dc = min(One, d.Dc / d.Da);
-        Rc.r = select(0.0, select(1.0, min(1.0, Dc.r / (1.0 - d.Sc.r)), d.Sc.r < 1.0), Dc.r > 0.0);
-        Rc.g = select(0.0, select(1.0, min(1.0, Dc.g / (1.0 - d.Sc.g)), d.Sc.g < 1.0), Dc.g > 0.0);
-        Rc.b = select(0.0, select(1.0, min(1.0, Dc.b / (1.0 - d.Sc.b)), d.Sc.b < 1.0), Dc.b > 0.0);
+        let denom = select(One, One - d.Sc, d.Sc < One);
+        Rc.r = select(0.0, select(1.0, min(1.0, Dc.r / denom.r), d.Sc.r < 1.0), Dc.r > 0.0);
+        Rc.g = select(0.0, select(1.0, min(1.0, Dc.g / denom.g), d.Sc.g < 1.0), Dc.g > 0.0);
+        Rc.b = select(0.0, select(1.0, min(1.0, Dc.b / denom.b), d.Sc.b < 1.0), Dc.b > 0.0);
         Rc = mix(d.Sc, Rc, d.Da);
     }
     return postProcess(d, vec4f(Rc, 1.0));
@@ -575,9 +651,10 @@ fn fs_main_ColorBurn(in: VertexOutput) -> @location(0) vec4f {
     var Rc = d.Sc;
     if (d.Da > 0.0) {
         let Dc = min(One, d.Dc / d.Da);
-        Rc.r = select(select(1.0, 0.0, Dc.r < 1), 1.0 - min(1.0, (1.0 - Dc.r) / d.Sc.r), d.Sc.r > 0);
-        Rc.g = select(select(1.0, 0.0, Dc.g < 1), 1.0 - min(1.0, (1.0 - Dc.g) / d.Sc.g), d.Sc.g > 0);
-        Rc.b = select(select(1.0, 0.0, Dc.b < 1), 1.0 - min(1.0, (1.0 - Dc.b) / d.Sc.b), d.Sc.b > 0);
+        let denom = select(One, d.Sc, d.Sc > vec3f(0.0));
+        Rc.r = select(select(1.0, 0.0, Dc.r < 1), 1.0 - min(1.0, (1.0 - Dc.r) / denom.r), d.Sc.r > 0);
+        Rc.g = select(select(1.0, 0.0, Dc.g < 1), 1.0 - min(1.0, (1.0 - Dc.g) / denom.g), d.Sc.g > 0);
+        Rc.b = select(select(1.0, 0.0, Dc.b < 1), 1.0 - min(1.0, (1.0 - Dc.b) / denom.b), d.Sc.b > 0);
         Rc = mix(d.Sc, Rc, d.Da);
     }
     return postProcess(d, vec4f(Rc, 1.0));
@@ -622,12 +699,6 @@ fn fs_main_Difference(in: VertexOutput) -> @location(0) vec4f {
     return postProcess(d, vec4f(Rc, 1.0));
 }
 
-@fragment
-fn fs_main_Exclusion(in: VertexOutput) -> @location(0) vec4f {
-    let d: FragData = getFragData(in);
-    let Rc = d.Sc + d.Dc - 2 * d.Sc * d.Dc;
-    return postProcess(d, vec4f(Rc, 1.0));
-}
 
 @fragment
 fn fs_main_Hue(in: VertexOutput) -> @location(0) vec4f {
@@ -688,12 +759,6 @@ fn fs_main_Luminosity(in: VertexOutput) -> @location(0) vec4f {
     return postProcess(d, vec4f(Rc, 1.0));
 }
 
-@fragment
-fn fs_main_Add(in: VertexOutput) -> @location(0) vec4f {
-    let d: FragData = getFragData(in);
-    let Rc = min(One, d.Sc + d.Dc);
-    return postProcess(d, vec4f(Rc, 1.0));
-}
 )";
 
 //************************************************************************
@@ -701,8 +766,8 @@ fn fs_main_Add(in: VertexOutput) -> @location(0) vec4f {
 //************************************************************************
 
 const char* cShaderSrc_Scene_Compose = R"(
-struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f };
-struct VertexOutput { @builtin(position) position: vec4f, @location(0) texCoord: vec2f };
+struct VertexInput { @location(0) position: vec2f, @location(1) texCoord: vec2f, @location(3) maskCoord: vec2f };
+struct VertexOutput { @builtin(position) position: vec4f, @location(0) texCoord: vec2f, @location(1) maskCoord: vec2f };
 
 @group(0) @binding(0) var uSamplerSrc : sampler;
 @group(0) @binding(1) var uTextureSrc : texture_2d<f32>;
@@ -714,7 +779,13 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.position = vec4f(in.position.xy, 0.0, 1.0);
     out.texCoord = in.texCoord;
+    out.maskCoord = in.maskCoord;
     return out;
+}
+
+fn readMask(coord: vec2f) -> vec4f {
+    let color = textureSample(uTextureMsk, uSamplerMsk, coord);
+    return select(vec4f(0.0), color, all(coord >= vec2f(0.0)) && all(coord < vec2f(1.0)));
 }
 
 @fragment
@@ -726,28 +797,28 @@ fn fs_main_None(in: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_main_ClipPath(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src * msk.a);
 };
 
 @fragment
 fn fs_main_AlphaMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src * msk.a);
 };
 
 @fragment
 fn fs_main_InvAlphaMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src * (1.0 - msk.a));
 };
 
 @fragment
 fn fs_main_LumaMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     let luma: f32 = dot(msk.rgb, vec3f(0.2125, 0.7154, 0.0721));
     return vec4f(src * luma);
 };
@@ -755,7 +826,7 @@ fn fs_main_LumaMask(in: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_main_InvLumaMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     let luma: f32 = dot(msk.rgb, vec3f(0.2125, 0.7154, 0.0721));
     return vec4f(src * (1.0 - luma));
 };
@@ -763,42 +834,42 @@ fn fs_main_InvLumaMask(in: VertexOutput) -> @location(0) vec4f {
 @fragment
 fn fs_main_AddMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, src.a + msk.a * (1.0 - src.a));
 };
 
 @fragment
 fn fs_main_SubtractMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, src.a * (1.0 - msk.a));
 };
 
 @fragment
 fn fs_main_IntersectMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, src.a * msk.a);
 };
 
 @fragment
 fn fs_main_DifferenceMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, src.a * (1.0 - msk.a) + msk.a * (1.0 - src.a));
 };
 
 @fragment
 fn fs_main_LightenMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, max(src.a, msk.a));
 };
 
 @fragment
 fn fs_main_DarkenMask(in: VertexOutput) -> @location(0) vec4f {
     let src: vec4f = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
-    let msk: vec4f = textureSample(uTextureMsk, uSamplerMsk, in.texCoord.xy);
+    let msk: vec4f = readMask(in.maskCoord);
     return vec4f(src.rgb, min(src.a, msk.a));
 };
 )";
@@ -825,6 +896,15 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4f {
     return textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
+};
+
+@fragment
+fn fs_main_unpremultiplied(in: VertexOutput) -> @location(0) vec4f {
+    let src = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
+    if (src.a <= 0.0) {
+        return vec4f(0.0);
+    }
+    return vec4f(clamp(src.rgb / src.a, vec3f(0.0), vec3f(1.0)), src.a);
 };
 )";
 
@@ -921,6 +1001,23 @@ fn fs_main_horz(in: VertexOutput) -> @location(0) vec4f {
 };
 
 @fragment
+fn fs_main_motion(in: VertexOutput) -> @location(0) vec4f {
+    // Clamp sampling coordinates to the region's outermost texel centers.
+    let invTextureSize = 1.0 / vec2f(textureDimensions(uTextureSrc));
+    let minCoord = settings[1].xy + vec2f(0.5);
+    let maxCoord = settings[1].xy + settings[1].zw - vec2f(0.5);
+    let samples = i32(settings[0].z);
+    let invSamples = 1.0 / f32(samples);
+    var color = vec4f(0.0);
+    for (var i: i32 = 0; i < samples; i++) {
+        let t = (f32(i) + 0.5) * invSamples - 0.5;
+        let p = clamp(in.texCoord / invTextureSize + settings[0].xy * t, minCoord, maxCoord);
+        color += textureSampleLevel(uTextureSrc, uSamplerSrc, p * invTextureSize, 0.0);
+    }
+    return color * invSamples;
+};
+
+@fragment
 fn fs_main_fill(in: VertexOutput) -> @location(0) vec4f {
     let orig = textureSample(uTextureSrc, uSamplerSrc, in.texCoord.xy);
     let fill = settings[0];
@@ -947,4 +1044,28 @@ fn fs_main_tritone(in: VertexOutput) -> @location(0) vec4f {
     if (settings[2].a > 0.0f) { tmp = mix(tmp, orig, settings[2].a); }
     return tmp * orig.a;
 };
+)";
+
+// compute shaders
+const char* cShaderSrc_Texture_Preprocess = R"(
+@group(0) @binding(1) var uTextureSrc : texture_2d<f32>;
+@group(1) @binding(0) var uTextureDst : texture_storage_2d<rgba8unorm, write>;
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_main_premult_bgr(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = textureDimensions(uTextureSrc);
+    if (gid.x >= size.x || gid.y >= size.y) { return; }
+    let pos = vec2<i32>(gid.xy);
+    let Sc = textureLoad(uTextureSrc, pos, 0);
+    textureStore(uTextureDst, pos, vec4f(Sc.bgr * Sc.a, Sc.a));
+}
+
+@compute @workgroup_size(16, 16, 1)
+fn cs_main_premult(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = textureDimensions(uTextureSrc);
+    if (gid.x >= size.x || gid.y >= size.y) { return; }
+    let pos = vec2<i32>(gid.xy);
+    let Sc = textureLoad(uTextureSrc, pos, 0);
+    textureStore(uTextureDst, pos, vec4f(Sc.rgb * Sc.a, Sc.a));
+}
 )";

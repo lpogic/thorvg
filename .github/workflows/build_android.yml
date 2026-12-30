@@ -15,11 +15,10 @@ jobs:
   build_x86_64:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: nttld/setup-ndk@v1.3.1
+    - uses: actions/checkout@v7
+    - uses: nttld/setup-ndk@v1.6.0
       id: setup-ndk
       with:
-        submodules: true
         ndk-version: r21e
         local-cache: true
 
@@ -31,13 +30,13 @@ jobs:
     - name: Build
       env:
         NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
-        API: 21
+        API: 24
       run: |
         sed -e "s|NDK|$NDK|g" -e "s|HOST_TAG|linux-x86_64|g" -e "s|API|$API|g" ./cross/android_x86_64.txt > /tmp/android_cross.txt
-        meson setup build -Dlog=true -Dengines="cpu, gl" -Dloaders=all -Dsavers=all -Dbindings=capi -Dstatic=true -Dthreads=false -Dextra="lottie_exp" --cross-file /tmp/android_cross.txt
+        meson setup build -Dlog=true -Dengines="cpu, gl" -Dloaders="all, media" -Dsavers=all -Dbindings=capi -Dstatic=true -Dthreads=false -Dextra="lottie_exp" --cross-file /tmp/android_cross.txt
         sudo ninja -C build install
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: result_x86_64
         path: build/src/libthorvg*
@@ -45,11 +44,10 @@ jobs:
   build_aarch64:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - uses: nttld/setup-ndk@v1.3.1
+    - uses: actions/checkout@v7
+    - uses: nttld/setup-ndk@v1.6.0
       id: setup-ndk
       with:
-        submodules: true
         ndk-version: r21e
         local-cache: true
 
@@ -61,13 +59,13 @@ jobs:
     - name: Build
       env:
         NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
-        API: 21
+        API: 24
       run: |
         sed -e "s|NDK|$NDK|g" -e "s|HOST_TAG|linux-x86_64|g" -e "s|API|$API|g" ./cross/android_aarch64.txt > /tmp/android_cross.txt
-        meson setup build -Dlog=true -Dengines="cpu, gl" -Dloaders=all -Dsavers=all -Dbindings=capi -Dstatic=true -Dthreads=false -Dextra="lottie_exp" --cross-file /tmp/android_cross.txt
+        meson setup build -Dlog=true -Dengines="cpu, gl" -Dloaders="all, media" -Dsavers=all -Dbindings=capi -Dstatic=true -Dthreads=false -Dextra="lottie_exp" --cross-file /tmp/android_cross.txt
         sudo ninja -C build install
 
-    - uses: actions/upload-artifact@v4
+    - uses: actions/upload-artifact@v7
       with:
         name: result_aarch64
         path: build/src/libthorvg*

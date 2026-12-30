@@ -1,0 +1,289 @@
+name: Pixel Inspector
+
+on: pull_request
+
+permissions:
+  contents: read
+
+env:
+  THORVG_PIXEL_GOLDEN_REF: origin/main
+  THORVG_PIXEL_SHARD_COUNT: 3
+  WGPU_NATIVE_VERSION: v29.0.1.1
+  PIXEL_REPORT_EXPORT_DIR: ${{ github.workspace }}/tvg-pixel-inspector/output/ci-report
+  PIXEL_REPORT_INPUT_DIR: ${{ github.workspace }}/pixel-reports
+
+jobs:
+  build:
+    name: Build golden and PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      PKG_CONFIG_PATH: /usr/local/lib/pkgconfig:/usr/local/lib/x86_64-linux-gnu/pkgconfig
+      LD_LIBRARY_PATH: /usr/local/lib:/usr/local/lib/x86_64-linux-gnu
+
+    steps:
+      - name: Checkout ThorVG PR
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref }}
+          path: thorvg
+          fetch-depth: 1
+
+      - name: Fetch golden revision
+        run: |
+          git -C thorvg fetch --depth=1 origin \
+            main:refs/remotes/origin/main
+
+      - name: Checkout Pixel-Inspector
+        uses: actions/checkout@v7
+        with:
+          repository: thorvg/thorvg.pixel-inspector
+          path: tvg-pixel-inspector
+          ref: main
+
+      - name: Install build packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y meson ninja-build pkg-config curl unzip libegl-dev libgl1-mesa-dev
+
+      - name: Install wgpu_native
+        run: bash thorvg/.github/workflows/install_wgpu_native.sh
+
+      - name: Build golden and PR revisions
+        run: |
+          set -euo pipefail
+          PR_REF="$(git -C "$GITHUB_WORKSPACE/thorvg" rev-parse HEAD)"
+          echo "test_ref=PR merge ($PR_REF)"
+
+          THORVG_SOURCE_DIR="$GITHUB_WORKSPACE/thorvg" \
+          PIXEL_PARALLEL_WORKDIR="$GITHUB_WORKSPACE/pixel-builds" \
+          PIXEL_BACKENDS=cpu,gl,wg \
+          PIXEL_LOG=false \
+          PIXEL_BUILD_ONLY=true \
+            bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/update_and_evaluate_parallel.sh" \
+              "$THORVG_PIXEL_GOLDEN_REF" "$PR_REF" \
+              "${{ github.event.pull_request.number }}"
+
+      - name: Package built revisions
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/pixel-builds/runtime/lib"
+          cp /usr/local/lib/libwgpu_native.so "$GITHUB_WORKSPACE/pixel-builds/runtime/lib/"
+          tar -C "$GITHUB_WORKSPACE" -czf "$RUNNER_TEMP/thorvg-pixel-build.tar.gz" \
+            pixel-builds/tvg-pixel-inspector-golden \
+            pixel-builds/tvg-pixel-inspector-test \
+            pixel-builds/install-golden/lib \
+            pixel-builds/install-test/lib \
+            pixel-builds/runtime/lib
+
+      - name: Upload built revisions
+        uses: actions/upload-artifact@v7
+        with:
+          name: thorvg-pixel-build
+          path: ${{ runner.temp }}/thorvg-pixel-build.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  pixel_inspector:
+    name: Golden vs PR (shard ${{ matrix.shard }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+
+    env:
+      LD_LIBRARY_PATH: ${{ github.workspace }}/pixel-builds/runtime/lib:/usr/local/lib:/usr/local/lib/x86_64-linux-gnu
+      LIBGL_ALWAYS_SOFTWARE: 1
+
+    steps:
+      - name: Checkout Pixel-Inspector
+        uses: actions/checkout@v7
+        with:
+          repository: thorvg/thorvg.pixel-inspector
+          path: tvg-pixel-inspector
+          ref: main
+
+      - name: Install runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl-dev libgl1-mesa-dev libvulkan1 mesa-vulkan-drivers
+
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+
+      - name: Download built revisions
+        uses: actions/download-artifact@v8
+        with:
+          name: thorvg-pixel-build
+          path: ${{ runner.temp }}/thorvg-pixel-build
+
+      - name: Extract built revisions
+        run: |
+          tar -C "$GITHUB_WORKSPACE" -xzf "$RUNNER_TEMP/thorvg-pixel-build/thorvg-pixel-build.tar.gz"
+
+      - name: Install WebGPU runtime
+        run: |
+          sudo install -m 755 "$GITHUB_WORKSPACE/pixel-builds/runtime/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so
+          sudo ldconfig
+
+      - name: Run pixel comparison
+        run: |
+          set -euo pipefail
+
+          PIXEL_PARALLEL_WORKDIR="$GITHUB_WORKSPACE/pixel-builds" \
+          PIXEL_BACKENDS=cpu,gl,wg \
+          PIXEL_LOG=false \
+          PIXEL_SKIP_BUILD=true \
+            bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/update_and_evaluate_parallel.sh" \
+              "$THORVG_PIXEL_GOLDEN_REF" "${{ github.sha }}" \
+              "${{ github.event.pull_request.number }}" \
+              --shard-index "${{ matrix.shard }}" \
+              --shard-count "$THORVG_PIXEL_SHARD_COUNT"
+
+      - name: Export report tabs to PDFs
+        if: always()
+        run: |
+          bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/ci_report.sh" export-shard \
+            "${{ github.event.pull_request.number }}" \
+            "${{ matrix.shard }}"
+
+      - name: Upload shard reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: thorvg-pixel-shard-${{ matrix.shard }}
+          path: ${{ env.PIXEL_REPORT_EXPORT_DIR }}
+          if-no-files-found: warn
+
+  compliance:
+    name: Compliance
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      LD_LIBRARY_PATH: ${{ github.workspace }}/pixel-builds/runtime/lib:/usr/local/lib:/usr/local/lib/x86_64-linux-gnu
+
+    steps:
+      - name: Checkout Pixel-Inspector
+        uses: actions/checkout@v7
+        with:
+          repository: thorvg/thorvg.pixel-inspector
+          path: tvg-pixel-inspector
+          ref: main
+
+      - name: Install runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y unzip libegl-dev libgl1-mesa-dev
+
+      - name: Setup Chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+
+      - name: Download built revisions
+        uses: actions/download-artifact@v8
+        with:
+          name: thorvg-pixel-build
+          path: ${{ runner.temp }}/thorvg-pixel-build
+
+      - name: Extract built revisions
+        run: |
+          tar -C "$GITHUB_WORKSPACE" -xzf "$RUNNER_TEMP/thorvg-pixel-build/thorvg-pixel-build.tar.gz"
+
+      - name: Install WebGPU runtime
+        run: |
+          sudo install -m 755 "$GITHUB_WORKSPACE/pixel-builds/runtime/lib/libwgpu_native.so" /usr/local/lib/libwgpu_native.so
+          sudo ldconfig
+
+      - name: Run compliance
+        run: |
+          set -euo pipefail
+
+          PIXEL_PARALLEL_WORKDIR="$GITHUB_WORKSPACE/pixel-builds" \
+          PIXEL_PR_NUMBER="${{ github.event.pull_request.number }}" \
+          PIXEL_SKIP_BUILD=true \
+            bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/compliance.sh" \
+              --unzip "$THORVG_PIXEL_GOLDEN_REF" "${{ github.sha }}"
+
+      - name: Export compliance report
+        if: always()
+        run: |
+          bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/ci_report.sh" export-compliance \
+            "${{ github.event.pull_request.number }}"
+
+      - name: Upload compliance report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: thorvg-pixel-compliance
+          path: ${{ env.PIXEL_REPORT_EXPORT_DIR }}
+          if-no-files-found: warn
+
+  aggregate_reports:
+    name: Aggregate reports
+    if: always()
+    needs: [pixel_inspector, compliance]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download shard reports
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: thorvg-pixel-shard-*
+          path: ${{ env.PIXEL_REPORT_INPUT_DIR }}
+
+      - name: Download compliance report
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: thorvg-pixel-compliance
+          path: ${{ env.PIXEL_REPORT_INPUT_DIR }}
+
+      - name: Checkout Pixel-Inspector
+        uses: actions/checkout@v7
+        with:
+          repository: thorvg/thorvg.pixel-inspector
+          path: tvg-pixel-inspector
+          ref: main
+
+      - name: Install PDF tools
+        if: always()
+        run: |
+          if ! command -v pdfunite >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y poppler-utils
+          fi
+
+      - name: Aggregate reports
+        if: always()
+        run: |
+          bash "$GITHUB_WORKSPACE/tvg-pixel-inspector/ci_report.sh" aggregate \
+            "${{ github.event.pull_request.number }}" \
+            "$THORVG_PIXEL_SHARD_COUNT"
+
+      - name: Upload report PDFs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: thorvg-pixel-report-PR-${{ github.event.pull_request.number }}
+          path: ${{ env.PIXEL_REPORT_EXPORT_DIR }}/reporter.*.PR-${{ github.event.pull_request.number }}.pdf
+          if-no-files-found: warn
+
+      - name: Upload pixel report summary
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: thorvg-pixel-summary
+          path: |
+            ${{ env.PIXEL_REPORT_EXPORT_DIR }}/reporter.md
+            ${{ env.PIXEL_REPORT_EXPORT_DIR }}/pr-number.txt
+          if-no-files-found: warn

@@ -63,7 +63,7 @@ struct ShapeImpl : Shape
         if (opacity == 0) return false;
 
         //Shape composition is only necessary when stroking & fill are valid.
-        if (!rs.stroke || rs.stroke->width < FLOAT_EPSILON || (!rs.stroke->fill && rs.stroke->color.a == 0)) return false;
+        if (!rs.strk || rs.strk->width < FLOAT_EPSILON || (!rs.strk->fill && rs.strk->color.a == 0)) return false;
         if (!rs.fill && rs.color.a == 0) return false;
 
         //translucent fill & stroke
@@ -96,8 +96,7 @@ struct ShapeImpl : Shape
 
     bool skip(RenderUpdateFlag flag)
     {
-        if (flag == RenderUpdateFlag::None) return true;
-        return false;
+        return (flag == RenderUpdateFlag::None);
     }
 
     bool update(RenderMethod* renderer, const Matrix& transform, Array<RenderData>& clips, uint8_t opacity, RenderUpdateFlag flag, bool clipper)
@@ -129,14 +128,14 @@ struct ShapeImpl : Shape
         }
         //Keep this for legacy. loaders still depend on this logic, remove it if possible.
         if (fallback) {
-            BBox box = {{FLT_MAX, FLT_MAX}, {-FLT_MAX, -FLT_MAX}};
+            BBox box;
             if (!rs.path.bounds(obb ? nullptr : &m, box)) return false;
-            if (rs.stroke) {
+            if (rs.strk) {
                 //Use geometric mean for feathering.
                 //Join, Cap wouldn't be considered. Generate stroke outline and compute bbox for accurate size?
                 auto sx = sqrt(m.e11 * m.e11 + m.e21 * m.e21);
                 auto sy = sqrt(m.e12 * m.e12 + m.e22 * m.e22);
-                auto feather = rs.stroke->width * sqrt(sx * sy);
+                auto feather = rs.strk->width * sqrt(sx * sy);
                 box.min.x -= feather * 0.5f;
                 box.min.y -= feather * 0.5f;
                 box.max.x += feather * 0.5f;
@@ -184,30 +183,27 @@ struct ShapeImpl : Shape
 
     void strokeWidth(float width)
     {
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->width = width;
+        auto stroke = rs.stroke();
+        stroke->width = width;
         impl.mark(RenderUpdateFlag::Stroke);
     }
 
     void trimpath(const RenderTrimPath& trim)
     {
-        if (!rs.stroke) {
-            if (trim.begin == 0.0f && trim.end == 1.0f) return;
-            rs.stroke = new RenderStroke();
-        }
+        if (!rs.strk && trim.begin == 0.0f && trim.end == 1.0f) return;
 
-        if (tvg::equal(rs.stroke->trim.begin, trim.begin) && tvg::equal(rs.stroke->trim.end, trim.end) && rs.stroke->trim.simultaneous == trim.simultaneous) return;
-
-        rs.stroke->trim = trim;
+        auto stroke = rs.stroke();
+        if (tvg::equal(stroke->trim.begin, trim.begin) && tvg::equal(stroke->trim.end, trim.end) && stroke->trim.simultaneous == trim.simultaneous) return;
+        stroke->trim = trim;
         impl.mark(RenderUpdateFlag::Path);
     }
 
     bool trimpath(float* begin, float* end)
     {
-        if (rs.stroke) {
-            if (begin) *begin = rs.stroke->trim.begin;
-            if (end) *end = rs.stroke->trim.end;
-            return rs.stroke->trim.simultaneous;
+        if (rs.strk) {
+            if (begin) *begin = rs.strk->trim.begin;
+            if (end) *end = rs.strk->trim.end;
+            return rs.strk->trim.simultaneous;
         } else {
             if (begin) *begin = 0.0f;
             if (end) *end = 1.0f;
@@ -217,16 +213,20 @@ struct ShapeImpl : Shape
 
     void strokeCap(StrokeCap cap)
     {
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->cap = cap;
-        impl.mark(RenderUpdateFlag::Stroke);
+        auto stroke = rs.stroke();
+        if (stroke->cap != cap) {
+            stroke->cap = cap;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     void strokeJoin(StrokeJoin join)
     {
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->join = join;
-        impl.mark(RenderUpdateFlag::Stroke);
+        auto stroke = rs.stroke();
+        if (stroke->join != join) {
+            stroke->join = join;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     Result strokeMiterlimit(float miterlimit)
@@ -234,14 +234,15 @@ struct ShapeImpl : Shape
         // https://www.w3.org/TR/SVG2/painting.html#LineJoin
         // - A negative value for stroke-miterlimit must be treated as an illegal value.
         if (miterlimit < 0.0f) return Result::InvalidArguments;
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->miterlimit = miterlimit;
-        impl.mark(RenderUpdateFlag::Stroke);
-
+        auto stroke = rs.stroke();
+        if (stroke->miterlimit != miterlimit) {
+            stroke->miterlimit = miterlimit;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
         return Result::Success;
     }
 
-    bool intersects(const RenderRegion& region)
+    bool intersects(const RenderRegion& region, TVG_UNUSED bool visibleOnly)
     {
         if (!impl.rd || !impl.renderer) return false;
         return impl.renderer->intersectsShape(impl.rd, region);
@@ -249,15 +250,13 @@ struct ShapeImpl : Shape
 
     void strokeFill(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
     {
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        if (rs.stroke->fill) {
-            delete(rs.stroke->fill);
-            rs.stroke->fill = nullptr;
+        auto stroke = rs.stroke();
+        if (stroke->fill) {
+            delete(stroke->fill);
+            stroke->fill = nullptr;
             impl.mark(RenderUpdateFlag::GradientStroke);
         }
-
-        rs.stroke->color = {r, g, b, a};
-
+        stroke->color = {r, g, b, a};
         impl.mark(RenderUpdateFlag::Stroke);
     }
 
@@ -265,11 +264,10 @@ struct ShapeImpl : Shape
     {
         if (!f) return Result::InvalidArguments;
 
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        if (rs.stroke->fill && rs.stroke->fill != f) delete(rs.stroke->fill);
-        rs.stroke->fill = f;
-        rs.stroke->color.a = 0;
-
+        auto stroke = rs.stroke();
+        if (stroke->fill && stroke->fill != f) delete(stroke->fill);
+        stroke->fill = f;
+        stroke->color.a = 0;
         impl.mark(RenderUpdateFlag::Stroke | RenderUpdateFlag::GradientStroke);
 
         return Result::Success;
@@ -278,23 +276,23 @@ struct ShapeImpl : Shape
     Result strokeDash(const float* pattern, uint32_t cnt, float offset)
     {
         if ((!pattern && cnt > 0) || (pattern && cnt == 0)) return Result::InvalidArguments;
-        if (!rs.stroke) rs.stroke = new RenderStroke;
+        auto stroke = rs.stroke();
         //Reset dash
-        auto& dash = rs.stroke->dash;
+        auto& dash = stroke->dash;
         if (dash.count != cnt) {
             tvg::free(dash.pattern);
             dash.pattern = nullptr;
         }
+        dash.length = 0.0f;
         if (cnt > 0) {
             if (!dash.pattern) dash.pattern = tvg::malloc<float>(sizeof(float) * cnt);
-            dash.length = 0.0f;
             for (uint32_t i = 0; i < cnt; ++i) {
                 dash.pattern[i] = pattern[i] < 0.0f ? 0.0f : pattern[i];
                 dash.length += dash.pattern[i];
             }
         }
-        rs.stroke->dash.count = cnt;
-        rs.stroke->dash.offset = offset;
+        stroke->dash.count = cnt;
+        stroke->dash.offset = offset;
         impl.mark(RenderUpdateFlag::Stroke);
 
         return Result::Success;
@@ -302,15 +300,17 @@ struct ShapeImpl : Shape
 
     bool strokeFirst()
     {
-        if (!rs.stroke) return true;
-        return rs.stroke->first;
+        if (!rs.strk) return true;
+        return rs.strk->first;
     }
 
     void strokeFirst(bool first)
     {
-        if (!rs.stroke) rs.stroke = new RenderStroke();
-        rs.stroke->first = first;
-        impl.mark(RenderUpdateFlag::Stroke);
+        auto stroke = rs.stroke();
+        if (stroke->first != first) {
+            stroke->first = first;
+            impl.mark(RenderUpdateFlag::Stroke);
+        }
     }
 
     Result fill(Fill* f)
@@ -340,8 +340,7 @@ struct ShapeImpl : Shape
 
     void resetPath()
     {
-        rs.path.cmds.clear();
-        rs.path.pts.clear();
+        rs.path.clear();
         impl.mark(RenderUpdateFlag::Path);
     }
 
@@ -375,9 +374,7 @@ struct ShapeImpl : Shape
         auto dup = to<ShapeImpl>(shape);
 
         //Path
-        dup->rs.path.clear();
-        dup->rs.path.cmds.push(rs.path.cmds);
-        dup->rs.path.pts.push(rs.path.pts);
+        dup->rs.path = rs.path;
 
         //Fill
         delete(dup->rs.fill);
@@ -385,12 +382,12 @@ struct ShapeImpl : Shape
         else dup->rs.fill = nullptr;
 
         //Stroke
-        if (rs.stroke) {
-            if (!dup->rs.stroke) dup->rs.stroke = new RenderStroke;
-            *dup->rs.stroke = *rs.stroke;
+        if (rs.strk) {
+            auto dst = dup->rs.stroke();
+            *dst = *rs.strk;
         } else {
-            delete(dup->rs.stroke);
-            dup->rs.stroke = nullptr;
+            delete(dup->rs.strk);
+            dup->rs.strk = nullptr;
         }
 
         dup->rs.color = rs.color;
@@ -402,14 +399,13 @@ struct ShapeImpl : Shape
     void reset()
     {
         PAINT(this)->reset();
-        rs.path.cmds.clear();
-        rs.path.pts.clear();
+        rs.path.clear();
 
         rs.color.a = 0;
         rs.rule = FillRule::NonZero;
 
-        delete(rs.stroke);
-        rs.stroke = nullptr;
+        delete(rs.strk);
+        rs.strk = nullptr;
 
         delete(rs.fill);
         rs.fill = nullptr;

@@ -21,7 +21,6 @@
  */
 
 #include "tvgWgBindGroups.h"
-#include <cassert>
 
 WGPUBindGroup WgBindGroupLayouts::createBindGroupTexSampled(WGPUSampler sampler, WGPUTextureView texView)
 {
@@ -65,27 +64,6 @@ WGPUBindGroup WgBindGroupLayouts::createBindGroupStrorage1WO(WGPUTextureView tex
         { .binding = 0, .textureView = texView }
     };
     const WGPUBindGroupDescriptor bindGroupDesc { .layout = layoutTexStrorage1WO, .entryCount = 1, .entries = bindGroupEntrys };
-    return wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
-}
-
-
-WGPUBindGroup WgBindGroupLayouts::createBindGroupStrorage1RO(WGPUTextureView texView)
-{
-    const WGPUBindGroupEntry bindGroupEntrys[] = {
-        { .binding = 0, .textureView = texView }
-    };
-    const WGPUBindGroupDescriptor bindGroupDesc { .layout = layoutTexStrorage1RO, .entryCount = 1, .entries = bindGroupEntrys };
-    return wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
-}
-
-
-WGPUBindGroup WgBindGroupLayouts::createBindGroupStrorage2RO(WGPUTextureView texView0, WGPUTextureView texView1)
-{
-    const WGPUBindGroupEntry bindGroupEntrys[] = {
-        { .binding = 0, .textureView = texView0 },
-        { .binding = 1, .textureView = texView1 }
-    };
-    const WGPUBindGroupDescriptor bindGroupDesc { .layout = layoutTexStrorage2RO, .entryCount = 2, .entries = bindGroupEntrys };
     return wgpuDeviceCreateBindGroup(device, &bindGroupDesc);
 }
 
@@ -158,7 +136,6 @@ void WgBindGroupLayouts::releaseBindGroupLayout(WGPUBindGroupLayout& bindGroupLa
 void WgBindGroupLayouts::initialize(WGPUDevice device)
 {
     // store device handle
-    assert(device);
     this->device = device;
 
     // common bind group settings
@@ -166,6 +143,8 @@ void WgBindGroupLayouts::initialize(WGPUDevice device)
     const WGPUShaderStage visibility_frag = WGPUShaderStage_Fragment | WGPUShaderStage_Compute;
     const WGPUSamplerBindingLayout sampler = { .type = WGPUSamplerBindingType_Filtering };
     const WGPUTextureBindingLayout texture = { .sampleType = WGPUTextureSampleType_Float, .viewDimension = WGPUTextureViewDimension_2D };
+    // Preprocessing uses storage binding. BGRA8Unorm render targets are not the
+    // issue; BGRA8Unorm storage requires an optional WebGPU feature.
     const WGPUStorageTextureBindingLayout storageTextureWO { .access = WGPUStorageTextureAccess_WriteOnly, .format = WGPUTextureFormat_RGBA8Unorm, .viewDimension = WGPUTextureViewDimension_2D };
     const WGPUBufferBindingLayout bufferUniform { .type = WGPUBufferBindingType_Uniform };
 
@@ -182,9 +161,6 @@ void WgBindGroupLayouts::initialize(WGPUDevice device)
     layoutTexSampled        = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexSambled);
     layoutTexSampledBuff1Un = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexSampledBuff1Un);
     layoutTexSampledBuff2Un = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexSampledBuff2Un);
-    assert(layoutTexSampled);
-    assert(layoutTexSampledBuff1Un);
-    assert(layoutTexSampledBuff2Un);
 
     // bind group layout tex storages WO
     const WGPUBindGroupLayoutEntry entriesTexStoragesWO[] {
@@ -192,7 +168,6 @@ void WgBindGroupLayouts::initialize(WGPUDevice device)
     };
     const WGPUBindGroupLayoutDescriptor layoutDescTexStrorage1WO { .entryCount = 1, .entries = entriesTexStoragesWO };
     layoutTexStrorage1WO = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexStrorage1WO);
-    assert(layoutTexStrorage1WO);
 
     // bind group layout tex storages RO
     const WGPUBindGroupLayoutEntry entriesTexStoragesRO[] {
@@ -200,15 +175,8 @@ void WgBindGroupLayouts::initialize(WGPUDevice device)
         { .binding = 1, .visibility = visibility_frag, .texture = texture },
         { .binding = 2, .visibility = visibility_frag, .texture = texture }
     };
-    const WGPUBindGroupLayoutDescriptor layoutDescTexStorages1RO { .entryCount = 1, .entries = entriesTexStoragesRO };
-    const WGPUBindGroupLayoutDescriptor layoutDescTexStorages2RO { .entryCount = 2, .entries = entriesTexStoragesRO };
     const WGPUBindGroupLayoutDescriptor layoutDescTexStorages3RO { .entryCount = 3, .entries = entriesTexStoragesRO };
-    layoutTexStrorage1RO = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexStorages1RO);
-    layoutTexStrorage2RO = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexStorages2RO);
     layoutTexStrorage3RO = wgpuDeviceCreateBindGroupLayout(device, &layoutDescTexStorages3RO);
-    assert(layoutTexStrorage1RO);
-    assert(layoutTexStrorage2RO);
-    assert(layoutTexStrorage3RO);
 
     // bind group layout buffer uniforms
     const WGPUBindGroupLayoutEntry entriesBufferUniform[] {
@@ -222,9 +190,6 @@ void WgBindGroupLayouts::initialize(WGPUDevice device)
     layoutBuffer1Un = wgpuDeviceCreateBindGroupLayout(device, &layoutDescBufferUniforms1Un);
     layoutBuffer2Un = wgpuDeviceCreateBindGroupLayout(device, &layoutDescBufferUniforms2Un);
     layoutBuffer3Un = wgpuDeviceCreateBindGroupLayout(device, &layoutDescBufferUniforms3Un);
-    assert(layoutBuffer1Un);
-    assert(layoutBuffer2Un);
-    assert(layoutBuffer3Un);
 }
 
 
@@ -234,8 +199,6 @@ void WgBindGroupLayouts::release()
     releaseBindGroupLayout(layoutBuffer2Un);
     releaseBindGroupLayout(layoutBuffer1Un);
     releaseBindGroupLayout(layoutTexStrorage3RO);
-    releaseBindGroupLayout(layoutTexStrorage2RO);
-    releaseBindGroupLayout(layoutTexStrorage1RO);
     releaseBindGroupLayout(layoutTexStrorage1WO);
     releaseBindGroupLayout(layoutTexSampledBuff1Un);
     releaseBindGroupLayout(layoutTexSampledBuff2Un);

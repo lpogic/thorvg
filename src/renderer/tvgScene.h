@@ -105,20 +105,24 @@ struct SceneImpl : Scene
         if (fixed) renderer->partial(recover);
 
         if (effects) {
-            ARRAY_FOREACH(p, *effects) {
-                renderer->prepare(*p, transform);
+            for (auto& p : *effects) {
+                renderer->prepare(p, transform);
             }
         }
 
         //this viewport update is more performant than in bounds(). No idea.
-        vport = renderer->viewport();
+        auto vport = renderer->viewport();
 
         if (fixed) {
             auto pt = fsize * transform;
-            vport.intersect({{int32_t(round(transform.e13)), int32_t(round(transform.e23))}, {int32_t(round(pt.x)), int32_t(round(pt.y))}});
+            vport.intersect({int32_t(round(transform.e13)), int32_t(round(transform.e23)), int32_t(round(pt.x)), int32_t(round(pt.y))});
+            // invalidate the old viewport because child damage tracking is disabled.
+            if (!vport.contained(this->vport)) impl.damage(this->vport);
         } else {
             vdirty = true;
         }
+
+        this->vport = vport;
 
         //bounds(renderer) here hinders parallelization
         //TODO: we can bring the precise effects region here
@@ -152,8 +156,8 @@ struct SceneImpl : Scene
             if (effects) {
                 //Notify the possibility of the direct composition of the effect result to the origin surface.
                 auto direct = (effects->count == 1) & (impl.marked(CompositionFlag::PostProcessing));
-                ARRAY_FOREACH(p, *effects) {
-                    if ((*p)->valid) renderer->render(cmp, *p, direct);
+                for (auto& p : *effects) {
+                    if (p->valid) renderer->render(cmp, p, direct);
                 }
             }
             renderer->endComposite(cmp);
@@ -169,28 +173,26 @@ struct SceneImpl : Scene
         vdirty = false;
 
         //Merge regions
-        RenderRegion pRegion = {{INT32_MAX, INT32_MAX}, {0, 0}};
+        RenderRegion pRegion = {INT32_MAX, INT32_MAX, 0, 0};
         for (auto paint : paints) {
             auto region = paint->pImpl->bounds();
-            if (region.min.x < pRegion.min.x) pRegion.min.x = region.min.x;
-            if (pRegion.max.x < region.max.x) pRegion.max.x = region.max.x;
-            if (region.min.y < pRegion.min.y) pRegion.min.y = region.min.y;
-            if (pRegion.max.y < region.max.y) pRegion.max.y = region.max.y;
+            if (region.xMin < pRegion.xMin) pRegion.xMin = region.xMin;
+            if (pRegion.xMax < region.xMax) pRegion.xMax = region.xMax;
+            if (region.yMin < pRegion.yMin) pRegion.yMin = region.yMin;
+            if (pRegion.yMax < region.yMax) pRegion.yMax = region.yMax;
         }
 
         //Extends the render region if post effects require
-        RenderRegion eRegion{};
         if (effects) {
-            ARRAY_FOREACH(p, *effects) {
-                auto effect = *p;
-                if (effect->valid && impl.renderer->region(effect)) eRegion.add(effect->extend);
+            for (auto effect : *effects) {
+                if (!effect->valid || !impl.renderer->region(effect)) continue;
+                // Each effect expands the output of the preceding effects.
+                pRegion.xMin += effect->extend.xMin;
+                pRegion.yMin += effect->extend.yMin;
+                pRegion.xMax += effect->extend.xMax;
+                pRegion.yMax += effect->extend.yMax;
             }
         }
-
-        pRegion.min.x += eRegion.min.x;
-        pRegion.min.y += eRegion.min.y;
-        pRegion.max.x += eRegion.max.x;
-        pRegion.max.y += eRegion.max.y;
 
         vport = RenderRegion::intersect(vport, pRegion);
         return vport;
@@ -231,14 +233,13 @@ struct SceneImpl : Scene
         return ret;
     }
 
-
-    bool intersects(const RenderRegion& region)
+    bool intersects(const RenderRegion& region, bool visibleOnly)
     {
         if (!impl.renderer) return false;
 
         if (this->bounds().intersected(region)) {
             for (auto paint : paints) {
-                if (PAINT(paint)->intersects(region)) return true;
+                if (PAINT(paint)->intersects(region, visibleOnly)) return true;
             }
         }
 
@@ -261,27 +262,31 @@ struct SceneImpl : Scene
 
         if (effects) {
             dup->effects = new Array<RenderEffect*>;
-            ARRAY_FOREACH(p, *effects) {
+            for (auto& p : *effects) {
                 RenderEffect* ret = nullptr;
-                switch ((*p)->type) {
+                switch (p->type) {
                     case SceneEffect::GaussianBlur: {
-                        ret = new RenderEffectGaussianBlur(*(RenderEffectGaussianBlur*)(*p));
+                        ret = new RenderEffectGaussianBlur(*(RenderEffectGaussianBlur*)(p));
+                        break;
+                    }
+                    case SceneEffect::MotionBlur: {
+                        ret = new RenderEffectMotionBlur(*(RenderEffectMotionBlur*)(p));
                         break;
                     }
                     case SceneEffect::DropShadow: {
-                        ret = new RenderEffectDropShadow(*(RenderEffectDropShadow*)(*p));
+                        ret = new RenderEffectDropShadow(*(RenderEffectDropShadow*)(p));
                         break;
                     }
                     case SceneEffect::Fill: {
-                        ret = new RenderEffectFill(*(RenderEffectFill*)(*p));
+                        ret = new RenderEffectFill(*(RenderEffectFill*)(p));
                         break;
                     }
                     case SceneEffect::Tint: {
-                        ret = new RenderEffectTint(*(RenderEffectTint*)(*p));
+                        ret = new RenderEffectTint(*(RenderEffectTint*)(p));
                         break;
                     }
                     case SceneEffect::Tritone: {
-                        ret = new RenderEffectTritone(*(RenderEffectTritone*)(*p));
+                        ret = new RenderEffectTritone(*(RenderEffectTritone*)(p));
                         break;
                     }
                     default: break;
@@ -310,8 +315,7 @@ struct SceneImpl : Scene
         auto itr = paints.begin();
         while (itr != paints.end()) {
             auto paint = PAINT((*itr));
-            //when the paint is destroyed damage will be triggered
-            if (paint->refCnt > 1 && partialDmg) paint->damage();
+            if (partialDmg) paint->damage();
             paint->unref();
             paints.erase(itr++);
         }
@@ -323,11 +327,15 @@ struct SceneImpl : Scene
 
     Result remove(Paint* paint)
     {
-        if (PAINT(paint)->parent != this) return Result::InsufficientCondition;
-        //when the paint is destroyed damage will be triggered
-        if (PAINT(paint)->refCnt > 1) PAINT(paint)->damage();
-        PAINT(paint)->unref();
-        paints.remove(paint);
+        auto child = PAINT(paint);
+        if (child->parent != this) return Result::InsufficientCondition;
+        // A clipper or a mask shares its host's parent, but isn't one of the paints
+        auto itr = find(paints.begin(), paints.end(), paint);
+        if (itr == paints.end()) return Result::InsufficientCondition;
+        if (effects || fixed) impl.damage(vport);
+        else child->damage();
+        child->unref();
+        paints.erase(itr);
         return Result::Success;
     }
 
@@ -341,22 +349,21 @@ struct SceneImpl : Scene
             return Result::InsufficientCondition;
         }
 
+        // Find the position first, so a failed insert leaves the target untouched
+        auto itr = paints.end();
+        if (at) {
+            // OPTIMIZE: Remove searching?
+            itr = find(paints.begin(), paints.end(), at);
+            if (itr == paints.end()) return Result::InvalidArguments;
+        }
+
         target->ref();
 
         //Relocated the paint to the current scene space
         timpl->mark(RenderUpdateFlag::Transform);
 
-        if (!at) {
-            paints.push_back(target);
-        } else {
-            //OPTIMIZE: Remove searching?
-            auto itr = find_if(paints.begin(), paints.end(),[&at](const Paint* paint){ return at == paint; });
-            if (itr == paints.end()) return Result::InvalidArguments;
-            paints.insert(itr, target);
-        }
-        timpl->parent = this;
-        if (timpl->clipper) PAINT(timpl->clipper)->parent = this;
-        if (timpl->maskData) PAINT(timpl->maskData->target)->parent = this;
+        paints.insert(itr, target);
+        timpl->attachTo(this);
         return Result::Success;
     }
 
@@ -387,9 +394,9 @@ struct SceneImpl : Scene
     Result resetEffects(bool damage = true)
     {
         if (effects) {
-            ARRAY_FOREACH(p, *effects) {
-                if (impl.renderer) impl.renderer->dispose(*p);
-                delete(*p);
+            for (auto& p : *effects) {
+                if (impl.renderer) impl.renderer->dispose(p);
+                delete (p);
             }
             delete(effects);
             effects = nullptr;
@@ -425,6 +432,10 @@ struct SceneImpl : Scene
             }
             case SceneEffect::Tritone: {
                 re = RenderEffectTritone::gen(args);
+                break;
+            }
+            case SceneEffect::MotionBlur: {
+                re = RenderEffectMotionBlur::gen(args);
                 break;
             }
             default: break;

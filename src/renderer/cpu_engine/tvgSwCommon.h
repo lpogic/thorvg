@@ -29,18 +29,18 @@
 #include "tvgColor.h"
 #include "tvgRender.h"
 
-#define SW_CURVE_TYPE_POINT 0
-#define SW_CURVE_TYPE_CUBIC 1
+#ifdef THORVG_OPENMP_SUPPORT
+    #include <omp.h>
+#endif
+
 #define SW_COLOR_TABLE 1024
 
-static inline float TO_FLOAT(int32_t val)
-{
-    return static_cast<float>(val) / 64.0f;
-}
+struct SwCompositor;
+struct SwSurface;
 
 struct SwPoint
 {
-    int32_t x, y;
+    word_t x, y;
 
     SwPoint& operator-=(const SwPoint& rhs)
     {
@@ -91,7 +91,7 @@ struct SwPoint
 
     Point toPoint() const
     {
-        return {TO_FLOAT(x),  TO_FLOAT(y)};
+        return {static_cast<float>(x) / 64.0f, static_cast<float>(y) / 64.0f};
     }
 };
 
@@ -102,11 +102,18 @@ struct SwSize
 
 struct SwOutline
 {
-    Array<Point> in;        // the outlines' points in float-point form
-    Array<SwPoint> out;     // the outline's points in fixed-point form
-    Array<uint32_t> cntrs;  // the contour end points
-    Array<uint8_t> types;   // curve type
-    Array<bool> closed;     // opened or closed path?
+    /**
+     * A shape refers to the renderer's path as is.
+     * trim, dash, stroke and image build theirs in the per-thread pool path (SwMpool::paths).
+     */
+    const RenderPath* path;
+
+    /**
+     * path->pts transformed into fixed-point form by utilExport().
+     * rle walks path->cmds and reads the coordinates from here.
+     */
+    Array<SwPoint> out;
+
     FillRule fillRule;
 };
 
@@ -118,8 +125,8 @@ struct SwSpan
 
     bool fetch(const RenderRegion& bbox, int32_t& x, int32_t& len) const
     {
-        x = std::max((int32_t)this->x, bbox.min.x);
-        len = std::min((int32_t)(this->x + this->len), bbox.max.x) - x;
+        x = std::max((int32_t)this->x, bbox.xMin);
+        len = std::min((int32_t)(this->x + this->len), bbox.xMax) - x;
         return (len > 0) ? true : false;
     }
 };
@@ -130,7 +137,7 @@ struct SwRle
 
     const SwSpan* fetch(const RenderRegion& bbox, const SwSpan** end) const
     {
-        return fetch(bbox.min.y, bbox.max.y - 1, end);
+        return fetch(bbox.yMin, bbox.yMax - 1, end);
     }
 
     const SwSpan* fetch(int32_t min, int32_t max, const SwSpan** end) const
@@ -160,14 +167,12 @@ struct SwRle
     SwSpan* data() const { return spans.data; }
 };
 
-using Area = long;
-
 struct SwCell
 {
     int32_t x;
     int32_t cover;
-    Area area;
-    SwCell *next;
+    int32_t area;
+    int16_t prev, next;  // none: -1
 };
 
 struct SwFill
@@ -185,13 +190,26 @@ struct SwFill
         float invA, a;
     };
 
+    struct SwConic {
+        float a11, a12, a13;
+        float a21, a22, a23;
+        float cx, cy;
+        float offset;
+        Point normal;
+        float invFwidth;
+        float distanceDx, seamProjectionDx;
+    };
+
     union {
         SwLinear linear;
         SwRadial radial;
+        SwConic conic;
     };
 
     uint32_t ctable[SW_COLOR_TABLE];
+    float extent;
     FillSpread spread;
+    Type type;
 
     bool solid = false; //solid color fill with the last color from colorStops
     bool translucent;
@@ -218,6 +236,7 @@ struct SwStroke
     float subPathAngle;
     Point subPathStart;
     float subPathLength;
+    float reach, subPathReach;  // length of the last and the first segment, including curves
     float width;
     float miterlimit;
     SwFill* fill;
@@ -226,12 +245,11 @@ struct SwStroke
     StrokeJoin join;
     bool firstPt;
     bool closedSubPath;
-    bool handleWideStrokes;
 };
 
 struct SwDashStroke
 {
-    SwOutline* outline = nullptr;
+    RenderPath* path = nullptr;
     float curLen = 0;
     int32_t curIdx = 0;
     Point ptStart = {0, 0};
@@ -255,6 +273,8 @@ struct SwShape
 
 struct SwImage
 {
+    enum struct Method : uint8_t {Direct = 0, Scaled, Texmap};
+
     SwOutline*   outline = nullptr;
     SwRle*   rle = nullptr;
     union {
@@ -269,22 +289,67 @@ struct SwImage
 
     uint8_t      channelSize;
     FilterMethod filter;
-    bool direct = false;  // draw image directly (with offset)
-    bool scaled = false;  // draw uniform scaled image
+    Method method = Method::Direct;
+    bool alphaIgnored = false;  // If true, the alpha channel can be ignored.
 };
 
-typedef uint8_t(*SwMask)(uint8_t s, uint8_t d, uint8_t a);                  //src, dst, alpha
-typedef uint32_t(*SwBlender)(uint32_t s, uint32_t d);                       //src, dst
-typedef uint32_t(*SwBlenderA)(uint32_t s, uint32_t d, uint8_t a);           //src, dst, alpha
-typedef uint32_t(*SwJoin)(uint8_t r, uint8_t g, uint8_t b, uint8_t a);      //color channel join
-typedef uint8_t(*SwAlpha)(uint8_t*);                                        //blending alpha
+struct SwImageScaler
+{
+    // one entry per destination column. Nearest only uses x.
+    struct Column
+    {
+        uint32_t x;
+        union {
+            uint32_t width;  // clipped downsampling window.
+            uint8_t weight;  // horizontal bilinear weight.
+        };
+    };
 
-struct SwCompositor;
+    // each scanline or RLE span advances its own cursor.
+    struct Row
+    {
+        const Column* column;
+        const uint32_t* src, *next;
+        union {
+            uint32_t height;
+            uint8_t weight;
+        };
+    };
+
+    Array<Column> columns;
+    const SwImage& image;
+    int32_t xMin;  // destination X of columns[0].
+    uint32_t radius;  // downsampling radius in source pixels. Zero for nearest or bilinear sampling.
+    float scaleY, offsetY;  // scale and offset for mapping destination Y to source Y.
+
+    SwImageScaler(const SwImage& image) : image(image) {}
+
+    bool coord(int32_t pos, float scale, float offset, uint32_t size, float& coord) const
+    {
+        if (image.filter == FilterMethod::Bilinear) {
+            coord = pos * scale + offset - 0.49f;
+            return coord > -0.5f && uint32_t(coord + 0.5f) < size;
+        } else {
+            coord = (pos + 0.5f) * scale + offset;
+            return coord >= 0.0f && coord < size;
+        }
+    }
+
+    void prepare(const Matrix& transform, const RenderRegion& bbox);
+    bool row(int32_t x, int32_t y, Row& row) const;
+    uint32_t sample(Row& row) const;
+};
+
+typedef uint8_t (*SwMask)(uint8_t s, uint8_t d, uint8_t a);                       // src, dst, alpha
+typedef uint32_t (*SwBlender)(const SwSurface* surface, uint32_t s, uint32_t d);  // src, dst
+typedef uint32_t (*SwBlenderA)(uint32_t s, uint32_t d, uint8_t a);                // src, dst, alpha
+typedef uint32_t (*SwJoin)(uint8_t r, uint8_t g, uint8_t b, uint8_t a);           // color channel join
+typedef uint8_t (*SwAlpha)(uint8_t*);                                             // blending alpha
 
 struct SwSurface : RenderSurface
 {
     SwJoin  join;
-    SwAlpha alphas[4];                    //Alpha:2, InvAlpha:3, Luma:4, InvLuma:5
+    SwAlpha alphas[5];                    // Alpha:0, InvAlpha:1, Luma:2, InvLuma:3, Luminosity:4
     SwBlender blender = nullptr;          //blender (optional)
     SwCompositor* compositor = nullptr;   //compositor (optional)
     BlendMethod blendMethod = BlendMethod::Normal;
@@ -295,9 +360,12 @@ struct SwSurface : RenderSurface
         return alphas[idx > 3 ? 0 : idx];   //CompositeMethod has only four Matting methods.
     }
 
-    SwSurface()
+    uint8_t luminosity(const uint32_t& c) const
     {
+        return alphas[4]((uint8_t*)&c);
     }
+
+    SwSurface() = default;
 
     SwSurface(const SwSurface* rhs) : RenderSurface(rhs)
     {
@@ -320,8 +388,9 @@ struct SwCompositor : RenderCompositor
 
 struct SwCellPool
 {
-    #define DEFAULT_POOL_SIZE 16368
-
+    // approximately 64 KiB balances memory usage and rendering performance.
+    // TODO: find a better strategy for sizing the pool.
+    static constexpr uint32_t DEFAULT_POOL_SIZE = (64 * 1024 / sizeof(SwCell)) * sizeof(SwCell);
     uint32_t size;
     SwCell* buffer;
 
@@ -332,6 +401,7 @@ struct SwCellPool
 struct SwMpool
 {
     SwOutline* outlines;
+    RenderPath* paths;
     SwStrokeBorder* lBorders;
     SwStrokeBorder* rBorders;
     SwCellPool* cellPools;
@@ -340,6 +410,7 @@ struct SwMpool
     {
         auto allocSize = threads + 1;
         outlines = new SwOutline[allocSize];
+        paths = new RenderPath[allocSize];
         lBorders = new SwStrokeBorder[allocSize];
         rBorders = new SwStrokeBorder[allocSize];
         cellPools = new SwCellPool[allocSize];
@@ -348,6 +419,7 @@ struct SwMpool
     ~SwMpool()
     {
         delete[] (outlines);
+        delete[] (paths);
         delete[] (lBorders);
         delete[] (rBorders);
         delete[] (cellPools);
@@ -360,11 +432,9 @@ struct SwMpool
 
     SwOutline* outline(unsigned idx)
     {
-        outlines[idx].in.clear();
+        paths[idx].clear();
+        outlines[idx].path = &paths[idx];
         outlines[idx].out.clear();
-        outlines[idx].cntrs.clear();
-        outlines[idx].types.clear();
-        outlines[idx].closed.clear();
 
         return &outlines[idx];
     }
@@ -383,16 +453,6 @@ struct SwMpool
         return &rBorders[idx];
     }
 };
-
-static inline int32_t TO_SWCOORD(float val)
-{
-    return int32_t(val * 64.0f);
-}
-
-static inline SwPoint TO_SWPOINT(const Point& val)
-{
-    return {TO_SWCOORD(val.x), TO_SWCOORD(val.y)};
-}
 
 static inline uint32_t JOIN(uint8_t c0, uint8_t c1, uint8_t c2, uint8_t c3)
 {
@@ -445,22 +505,16 @@ static inline uint32_t PREMULTIPLY(uint32_t c, uint8_t a)
     return (c & 0xff000000) + ((((c >> 8) & 0xff) * a) & 0xff00) + ((((c & 0x00ff00ff) * a) >> 8) & 0x00ff00ff);
 }
 
-static inline RenderColor BLEND_UPRE(uint32_t c)
+static inline uint32_t UNPREMULTIPLY(uint32_t data)
 {
-    RenderColor o = {C1(c), C2(c), C3(c), A(c)};
-    if (o.a > 0 && o.a < 255) {
-        o.r = std::min(o.r * 255u / o.a, 255u);
-        o.g = std::min(o.g * 255u / o.a, 255u);
-        o.b = std::min(o.b * 255u / o.a, 255u);
-    }
-    return o;
-}
+    auto a = A(data);
+    if (a == 255 || a == 0) return data;
 
-static inline uint32_t BLEND_PRE(uint32_t c1, uint32_t c2, uint8_t a)
-{
-    if (a == 255) return c1;
-    else if (a == 0) return c2;
-    return ALPHA_BLEND(c1, a) + ALPHA_BLEND(c2, 255 - a);
+    uint8_t r = std::min(C1(data) * 255u / a, 255u);
+    uint8_t g = std::min(C2(data) * 255u / a, 255u);
+    uint8_t b = std::min(C3(data) * 255u / a, 255u);
+
+    return JOIN(a, r, g, b);
 }
 
 static inline uint32_t opBlendInterp(uint32_t s, uint32_t d, uint8_t a)
@@ -484,186 +538,6 @@ static inline uint32_t opBlendSrcOver(uint32_t s, TVG_UNUSED uint32_t d, TVG_UNU
     return s;
 }
 
-static inline uint32_t opBlendDifference(uint32_t s, uint32_t d)
-{
-    auto f = [](uint8_t s, uint8_t d) {
-        return (s > d) ? (s - d) : (d - s);
-    };
-
-    return JOIN(255, f(C1(s), C1(d)), f(C2(s), C2(d)), f(C3(s), C3(d)));
-}
-
-static inline uint32_t opBlendExclusion(uint32_t s, uint32_t d)
-{
-    auto f = [](uint8_t s, uint8_t d) {
-        return tvg::clamp(s + d - 2 * MULTIPLY(s, d), 0, 255);
-    };
-
-    return JOIN(255, f(C1(s), C1(d)), f(C2(s), C2(d)), f(C3(s), C3(d)));
-}
-
-static inline uint32_t opBlendAdd(uint32_t s, uint32_t d)
-{
-    auto f = [](uint8_t s, uint8_t d) {
-        return std::min(s + d, 255);
-    };
-
-    return JOIN(255, f(C1(s), C1(d)), f(C2(s), C2(d)), f(C3(s), C3(d)));
-}
-
-static inline uint32_t opBlendScreen(uint32_t s, uint32_t d)
-{
-    auto f = [](uint8_t s, uint8_t d) {
-        return s + d - MULTIPLY(s, d);
-    };
-
-    return JOIN(255, f(C1(s), C1(d)), f(C2(s), C2(d)), f(C3(s), C3(d)));
-}
-
-static inline uint32_t opBlendMultiply(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return MULTIPLY(s, d);
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendOverlay(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return (d < 128) ? std::min(255, 2 * MULTIPLY(s, d)) : (255 - std::min(255, 2 * MULTIPLY(255 - s, 255 - d)));
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendDarken(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return std::min(s, d);
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendLighten(uint32_t s, uint32_t d)
-{
-    auto f = [](uint8_t s, uint8_t d) {
-        return std::max(s, d);
-    };
-
-    return JOIN(255, f(C1(s), C1(d)), f(C2(s), C2(d)), f(C3(s), C3(d)));
-}
-
-static inline uint32_t opBlendColorDodge(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return d == 0 ? 0 : (s == 255 ? 255 : std::min(d * 255 / (255 - s), 255));
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendColorBurn(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return d == 255 ? 255 : (s == 0 ? 0 : 255 - std::min((255 - d) * 255 / s, 255));
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendHardLight(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return (s < 128) ? std::min(255, 2 * MULTIPLY(s, d)) : (255 - std::min(255, 2 * MULTIPLY(255 - s, 255 - d)));
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-static inline uint32_t opBlendSoftLight(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    auto f = [](uint8_t s, uint8_t d) {
-        return MULTIPLY(255 - std::min(255, 2 * s), MULTIPLY(d, d)) + std::min(255, 2 * MULTIPLY(s, d));
-    };
-
-    return BLEND_PRE(JOIN(255, f(C1(s), o.r), f(C2(s), o.g), f(C3(s), o.b)), s, o.a);
-}
-
-void rasterRGB2HSL(uint8_t r, uint8_t g, uint8_t b, float* h, float* s, float* l);
-
-static inline uint32_t opBlendHue(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    float sh, ds, dl;
-    rasterRGB2HSL(C1(s), C2(s), C3(s), &sh, 0, 0);
-    rasterRGB2HSL(o.r, o.g, o.b, 0, &ds, &dl);
-
-    uint8_t r, g, b;
-    hsl2rgb(sh, ds, dl, r, g, b);
-
-    return BLEND_PRE(JOIN(255, r, g, b), s, o.a);
-}
-
-static inline uint32_t opBlendSaturation(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    float dh, ss, dl;
-    rasterRGB2HSL(C1(s), C2(s), C3(s), 0, &ss, 0);
-    rasterRGB2HSL(o.r, o.g, o.b, &dh, 0, &dl);
-
-    uint8_t r, g, b;
-    hsl2rgb(dh, ss, dl, r, g, b);
-
-    return BLEND_PRE(JOIN(255, r, g, b), s, o.a);
-}
-
-static inline uint32_t opBlendColor(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    float sh, ss, dl;
-    rasterRGB2HSL(C1(s), C2(s), C3(s), &sh, &ss, 0);
-    rasterRGB2HSL(o.r, o.g, o.b, 0, 0, &dl);
-
-    uint8_t r, g, b;
-    hsl2rgb(sh, ss, dl, r, g, b);
-
-    return BLEND_PRE(JOIN(255, r, g, b), s, o.a);
-}
-
-static inline uint32_t opBlendLuminosity(uint32_t s, uint32_t d)
-{
-    auto o = BLEND_UPRE(d);
-
-    float dh, ds, sl;
-    rasterRGB2HSL(C1(s), C2(s), C3(s), 0, 0, &sl);
-    rasterRGB2HSL(o.r, o.g, o.b, &dh, &ds, 0);
-
-    uint8_t r, g, b;
-    hsl2rgb(dh, ds, sl, r, g, b);
-
-    return BLEND_PRE(JOIN(255, r, g, b), s, o.a);
-}
-
 void utilExport(SwOutline* outline, const Matrix& transform, BBox& bbox);
 bool utilBBox(const BBox& bbox, const RenderRegion& clipBox, RenderRegion& renderBox, bool fastTrack);
 
@@ -674,15 +548,10 @@ void shapeResetStroke(SwShape& shape, const RenderShape* rshape, const Matrix& t
 bool shapeGenStrokeRle(SwShape& shape, const RenderShape* rshape, const Matrix& transform, const RenderRegion& clipBox, RenderRegion& renderBox, SwMpool* mpool, unsigned tid, bool antiAlias);
 void shapeFree(SwShape& shape);
 void shapeDelStroke(SwShape& shape);
-bool shapeGenFillColors(SwShape& shape, const Fill* fill, const Matrix& transform, SwSurface* surface, uint8_t opacity, bool ctable);
-bool shapeGenStrokeFillColors(SwShape& shape, const Fill* fill, const Matrix& transform, SwSurface* surface, uint8_t opacity, bool ctable);
-void shapeResetFill(SwShape& shape);
-void shapeResetStrokeFill(SwShape& shape);
 bool shapeStrokeBBox(SwShape& shape, const RenderShape* rshape, Point* pt4, const Matrix& m, SwMpool* mpool);
-void shapeDelFill(SwShape& shape);
 
 void strokeReset(SwStroke* stroke, const RenderShape* shape, const Matrix& transform, SwMpool* mpool, unsigned tid);
-bool strokeParseOutline(SwStroke* stroke, const SwOutline& outline, SwMpool* mpool, unsigned tid);
+bool strokeParseOutline(SwStroke* stroke, const SwOutline& outline);
 SwOutline* strokeExportOutline(SwStroke* stroke, SwMpool* mpool, unsigned tid);
 void strokeFree(SwStroke* stroke);
 
@@ -691,23 +560,14 @@ bool imageGenRle(SwImage& image, const RenderRegion& bbox, SwMpool* mpool, unsig
 void imageReset(SwImage& image);
 void imageFree(SwImage& image);
 
-bool fillGenColorTable(SwFill* fill, const Fill* fdata, const Matrix& transform, SwSurface* surface, uint8_t opacity, bool ctable);
+bool fillPrepare(SwFill*& fill, const Fill* fdata, const Matrix& transform, SwSurface* surface, uint8_t opacity, bool ctable);
 const Fill::ColorStop* fillFetchSolid(const SwFill* fill, const Fill* fdata);
 void fillReset(SwFill* fill);
-void fillFree(SwFill* fill);
-
-//OPTIMIZE_ME: Skip the function pointer access
-void fillLinear(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, SwMask maskOp, uint8_t opacity);                                   //composite masking ver.
-void fillLinear(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwMask maskOp, uint8_t opacity);                     //direct masking ver.
-void fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a);                                        //blending ver.
-void fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a);                         //blending + BlendingMethod(op2) ver.
-void fillLinear(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwAlpha alpha, uint8_t csize, uint8_t opacity);     //matting ver.
-
-void fillRadial(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, SwMask op, uint8_t a);                                             //composite masking ver.
-void fillRadial(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwMask op, uint8_t a) ;                              //direct masking ver.
-void fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a);                                        //blending ver.
-void fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, SwBlender op2, uint8_t a);                         //blending + BlendingMethod(op2) ver.
-void fillRadial(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwAlpha alpha, uint8_t csize, uint8_t opacity);     //matting ver.
+void fillRaster(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, SwMask maskOp, uint8_t opacity);                                      // composite masking ver.
+void fillRaster(const SwFill* fill, uint8_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwMask maskOp, uint8_t opacity);                        // direct masking ver.
+void fillRaster(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, SwBlenderA op, uint8_t a);                                           // blending ver.
+void fillRaster(const SwSurface* surface, const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t a);
+void fillRaster(const SwFill* fill, uint32_t* dst, uint32_t y, uint32_t x, uint32_t len, uint8_t* cmp, SwAlpha alpha, uint8_t csize, uint8_t opacity);        // matting ver.
 
 SwRle* rleRender(SwRle* rle, const SwOutline* outline, const RenderRegion& bbox, SwMpool* mpool, unsigned tid, bool antiAlias);
 SwRle* rleRender(const RenderRegion* bbox);
@@ -722,27 +582,25 @@ void mpoolInit(uint32_t threads);
 void mpoolTerm();
 SwMpool* mpoolReq();
 
-bool rasterCompositor(SwSurface* surface);
+void rasterInit();
+Result rasterCompositor(SwSurface* surface);
 bool rasterShape(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, RenderColor& c);
 bool rasterTexmapPolygon(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
-bool rasterScaledImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
+bool rasterScaledImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity);
 bool rasterDirectImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity);
-bool rasterScaledRleImage(SwSurface* surface, const SwImage& image, const Matrix& transform, const RenderRegion& bbox, uint8_t opacity);
+bool rasterScaledRleImage(SwSurface* surface, const SwImageScaler& scaler, const RenderRegion& bbox, uint8_t opacity);
 bool rasterDirectRleImage(SwSurface* surface, const SwImage& image, const RenderRegion& bbox, uint8_t opacity);
 bool rasterStroke(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, RenderColor& c);
 bool rasterGradientShape(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, const Fill* fdata, uint8_t opacity);
 bool rasterGradientStroke(SwSurface* surface, SwShape* shape, const RenderRegion& bbox, const Fill* fdata, uint8_t opacity);
 bool rasterClear(SwSurface* surface, uint32_t x, uint32_t y, uint32_t w, uint32_t h);
-void rasterPixel32(uint32_t *dst, uint32_t val, uint32_t offset, int32_t len);
-void rasterTranslucentPixel32(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
-void rasterPixel32(uint32_t* dst, uint32_t* src, uint32_t len, uint8_t opacity);
-void rasterGrayscale8(uint8_t *dst, uint8_t val, uint32_t offset, int32_t len);
-void rasterXYFlip(uint32_t* src, uint32_t* dst, int32_t stride, int32_t w, int32_t h, const RenderRegion& bbox, bool flipped);
-void rasterUnpremultiply(RenderSurface* surface);
-void rasterPremultiply(RenderSurface* surface);
+void rasterUnpremultiplySurface(RenderSurface* surface);
+void rasterPremultiplySurface(RenderSurface* surface);
 bool rasterConvertCS(RenderSurface* surface, ColorSpace to);
-uint32_t rasterUnpremultiply(uint32_t data);
 
+bool effectMotionBlur(SwCompositor* cmp, SwSurface* surface, const RenderEffectMotionBlur* params);
+bool effectMotionBlurRegion(RenderEffectMotionBlur* params);
+void effectMotionBlurUpdate(RenderEffectMotionBlur* params, const Matrix& transform);
 bool effectGaussianBlur(SwCompositor* cmp, SwSurface* surface, const RenderEffectGaussianBlur* params);
 bool effectGaussianBlurRegion(RenderEffectGaussianBlur* effect);
 void effectGaussianBlurUpdate(RenderEffectGaussianBlur* effect, const Matrix& transform);
@@ -755,5 +613,22 @@ void effectTintUpdate(RenderEffectTint* effect);
 bool effectTint(SwCompositor* cmp, const RenderEffectTint* params, bool direct);
 void effectTritoneUpdate(RenderEffectTritone* effect);
 bool effectTritone(SwCompositor* cmp, const RenderEffectTritone* params, bool direct);
+
+uint32_t blendDifference(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendExclusion(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendAdd(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendScreen(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendMultiply(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendOverlay(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendDarken(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendLighten(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendColorDodge(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendColorBurn(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendHardLight(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendSoftLight(TVG_UNUSED const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendHue(const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendSaturation(const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendColor(const SwSurface* surface, uint32_t s, uint32_t d);
+uint32_t blendLuminosity(const SwSurface* surface, uint32_t s, uint32_t d);
 
 #endif /* _TVG_SW_COMMON_H_ */

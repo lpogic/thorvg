@@ -1,57 +1,69 @@
 "APIs":
-  - inc/**/*
+  - changed-files:
+      - any-glob-to-any-file: inc/**/*
 
 "binding":
-  - src/bindings/**/*
+  - changed-files:
+      - any-glob-to-any-file: src/bindings/**/*
 
 "documentation":
-  - README.md
+  - changed-files:
+      - any-glob-to-any-file: README.md
 
 "font":
-  - src/loaders/sfnt/**/*
+  - changed-files:
+      - any-glob-to-any-file: src/modules/sfnt/**/*
 
 "image":
-  - src/loaders/jpg/**/*
-  - src/loaders/external_jpg/**/*
-  - src/loaders/png/**/*
-  - src/loaders/external_png/**/*
-  - src/loaders/webp/**/*
-  - src/loaders/external_webp/**/*
-  - src/loaders/raw/**/*
-  - src/savers/gif/**/*
+  - changed-files:
+      - any-glob-to-any-file:
+          - src/modules/jpg/**/*
+          - src/modules/png/**/*
+          - src/modules/webp/**/*
+          - src/modules/raw/**/*
+          - src/modules/gif/**/*
 
 "svg":
-  - src/loaders/svg/**/*
+  - changed-files:
+      - any-glob-to-any-file: src/modules/svg/**/*
 
-"tvg":
-  - src/loaders/tvg/**/*
+"media":
+  - changed-files:
+      - any-glob-to-any-file: src/modules/media/**/*
 
 "test":
-  - test/**/*
-
-"tools":
-  - tools/**/*
+  - changed-files:
+      - any-glob-to-any-file: test/**/*
 
 "infrastructure":
-  - .github/**/*
-  - meson.build
-  - meson_option.txt
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**/*
+          - meson.build
+          - meson_option.txt
 
 "lottie":
-  - src/loaders/lottie/**/*
+  - changed-files:
+      - any-glob-to-any-file: src/modules/lottie/**/*
 
 "cpu":
-  - src/renderer/cpu_engine/**/*
+  - changed-files:
+      - any-glob-to-any-file: src/renderer/cpu_engine/**/*
 
 "webgpu":
-  - src/renderer/gpu_engine/wg/**/*
-  - src/renderer/gpu_engine/*
+  - changed-files:
+      - any-glob-to-any-file:
+          - src/renderer/gpu_engine/wg/**/*
+          - src/renderer/gpu_engine/*
 
 "gl":
-  - src/renderer/gpu_engine/gl/**/*
-  - src/renderer/gpu_engine/*
+  - changed-files:
+      - any-glob-to-any-file:
+          - src/renderer/gpu_engine/gl/**/*
+          - src/renderer/gpu_engine/*
 
 "renderer":
-  - src/renderer/*
-  - src/common/**/*
-
+  - changed-files:
+      - any-glob-to-any-file:
+          - src/renderer/*
+          - src/common/**/*
